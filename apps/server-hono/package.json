@@ -1,0 +1,39 @@
+{
+  "name": "server-hono",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "src/index.ts",
+  "scripts": {
+    "build": "tsdown",
+    "check-types": "tsc -b",
+    "dev": "varlock-wrangler dev --port 3000 --inspector-port 9229",
+    "deploy": "varlock-wrangler deploy",
+    "cf:gen-types": "varlock-wrangler types --env-interface CloudflareBindings",
+    "test:integration": "dotenvx run -f .env.test -- varlock run -- vitest run --config vitest.integration.config.ts",
+    "test:integration:ci": "varlock run -- vitest run --config vitest.integration.config.ts",
+    "env:generate": "varlock codegen"
+  },
+  "dependencies": {
+    "@better-auth/expo": "catalog:",
+    "@monorepo-template/application": "workspace:*",
+    "@monorepo-template/domain": "workspace:*",
+    "@monorepo-template/infra-auth": "workspace:*",
+    "@monorepo-template/infra-db": "workspace:*",
+    "@orpc/contract": "catalog:",
+    "@orpc/openapi": "catalog:",
+    "@orpc/server": "catalog:",
+    "@varlock/cloudflare-integration": "catalog:",
+    "better-auth": "catalog:",
+    "drizzle-orm": "^0.45.1",
+    "hono": "catalog:",
+    "varlock": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@monorepo-template/config": "workspace:*",
+    "tsdown": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "wrangler": "catalog:"
+  }
+}
