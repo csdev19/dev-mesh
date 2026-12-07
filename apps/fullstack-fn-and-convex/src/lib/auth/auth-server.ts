@@ -1,7 +1,7 @@
 import { betterAuth } from "better-auth";
 import { jwt } from "better-auth/plugins";
 import { tanstackStartCookies } from "better-auth/tanstack-start";
-import { baseConfig } from "@monorepo-template/infra-auth";
+import { baseConfig } from "@dev-mesh/infra-auth";
 import { env } from "@/env/server";
 
 const privateJwk = JSON.parse(env.JWT_PRIVATE_JWK);

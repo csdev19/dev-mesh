@@ -1,12 +1,10 @@
 name: PR Validation
 
-# Tier: on demand only (docs/adr/0003-desktop-ci-pipelines.md; hub:
-# monorepos/release-gated-verification.md). Not triggered by pull requests: with a single
-# owner and no branch protection a PR check is advisory — it bills every push and verifies
-# nothing the Lefthook pre-push (`bun run verify`: lint, format, package builds, types,
-# tests) has not already verified for free. Release workflows run the same `verify` on the
-# tagged SHA before publishing. Dispatch this from the Actions tab after a risky change
-# (lockfile, workflows, scripts/, build config) to rehearse it in a clean environment.
+# Tier: on demand only (the template's ADR 0003; hub: monorepos/release-gated-verification.md).
+# Not triggered by pull requests: with a single owner and no branch protection a PR check is
+# advisory — it bills every push and verifies nothing the Lefthook pre-push
+# (`bun run verify`) has not already verified for free. Dispatch it from the Actions tab
+# after a risky change (lockfile, workflows, scripts/, build config).
 #
 # Reopen (back to pull_request) when a second person merges to main, or branch protection
 # makes the check required — then it is a guarantee instead of a notification.
@@ -60,7 +58,7 @@ jobs:
         run: bunx oxfmt --check .
 
       - name: Build packages
-        run: bun run build --filter='@monorepo-template/*'
+        run: bun run build --filter='@dev-mesh/*'
 
       - name: Type check
         run: bun run check-types
@@ -68,49 +66,21 @@ jobs:
       - name: Test
         run: bun run test
 
-      - name: Build server-elysia
-        working-directory: apps/server-elysia
-        run: bun run build
-
-      - name: Build server-hono
-        working-directory: apps/server-hono
-        run: bun run build
-
-      - name: Build web-elysia
-        working-directory: apps/web-elysia
-        env:
-          VITE_SERVER_URL: https://placeholder.example.com
-          DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
-          BETTER_AUTH_SECRET: placeholder-secret-for-build-validation
-        run: bun run build
-
-      - name: Build web-hono
-        working-directory: apps/web-hono
-        env:
-          VITE_SERVER_URL: https://placeholder.example.com
-          DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
-          BETTER_AUTH_SECRET: placeholder-secret-for-build-validation
-        run: bun run build
-
-      - name: Build fullstack-fn-only
-        working-directory: apps/fullstack-fn-only
-        env:
-          DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
-          BETTER_AUTH_SECRET: placeholder-secret-for-build-validation
-          BETTER_AUTH_URL: http://localhost:3002
-        run: bun run build
-
-      - name: Build fullstack-fn-and-convex
+      - name: Build app
         working-directory: apps/fullstack-fn-and-convex
         env:
           DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
           BETTER_AUTH_SECRET: placeholder-secret-for-build-validation
           BETTER_AUTH_URL: http://localhost:3004
-          JWT_PRIVATE_JWK: '{"kty":"RSA","n":"placeholder","e":"AQAB","kid":"placeholder","alg":"RS256","use":"sig"}'
+          JWT_PRIVATE_JWK:
+            {
+              "kty": "RSA",
+              "n": "placeholder",
+              "e": "AQAB",
+              "kid": "placeholder",
+              "alg": "RS256",
+              "use": "sig",
+            }
           JWT_KID: placeholder-kid
           VITE_CONVEX_URL: https://placeholder.convex.cloud
-        run: bun run build
-
-      - name: Build documentation
-        working-directory: apps/documentation
         run: bun run build

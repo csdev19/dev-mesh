@@ -1,5 +1,5 @@
 {
-  "name": "@monorepo-template/infra-db",
+  "name": "@dev-mesh/infra-db",
   "type": "module",
   "exports": {
     "./client": "./src/client/index.ts",
@@ -30,8 +30,8 @@
     "zod": "catalog:"
   },
   "devDependencies": {
-    "@monorepo-template/config": "workspace:*",
-    "@monorepo-template/domain": "workspace:*",
+    "@dev-mesh/config": "workspace:*",
+    "@dev-mesh/domain": "workspace:*",
     "@types/ws": "^8.18.1",
     "drizzle-kit": "^0.31.8",
     "tsdown": "catalog:",

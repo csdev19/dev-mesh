@@ -1,9 +1,9 @@
-@import "@monorepo-template/web-ui/styles.css";
+@import "@dev-mesh/web-ui/styles.css";
 
 /* Atomic CSS for the StyleX styles of this app and of web-ui, written by the PostCSS plugin. */
 @stylex;
 
-/* Minimal reset. Colors come from the theme variables in @monorepo-template/tokens. */
+/* Minimal reset. Colors come from the theme variables in @dev-mesh/tokens. */
 *,
 *::before,
 *::after {

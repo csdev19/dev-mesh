@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
-import type { ApiResponse } from "@monorepo-template/domain/types";
-import { createDatabaseClient } from "@monorepo-template/infra-db/client";
-import { TodoRepository } from "@monorepo-template/infra-db/repositories";
+import type { ApiResponse } from "@dev-mesh/domain/types";
+import { createDatabaseClient } from "@dev-mesh/infra-db/client";
+import { TodoRepository } from "@dev-mesh/infra-db/repositories";
 import { getAuthSession } from "@/lib/auth/get-auth-session";
 import { env } from "@/env/server";
 import z from "zod";

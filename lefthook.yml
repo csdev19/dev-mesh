@@ -35,9 +35,3 @@ pre-push:
   jobs:
     - name: verify
       run: bun run verify
-    # >>> desktop-tauri (customize.ts removes this block with the app)
-    # Only when the push touches the Rust core, or the i18n catalogs its tray embeds.
-    - name: verify-rust
-      glob: "{apps/desktop-tauri/src-tauri/**,packages/i18n/messages/**}"
-      run: bun run --cwd apps/desktop-tauri verify:rust
-    # <<< desktop-tauri

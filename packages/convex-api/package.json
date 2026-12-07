@@ -1,5 +1,5 @@
 {
-  "name": "@monorepo-template/convex-api",
+  "name": "@dev-mesh/convex-api",
   "version": "1.0.0",
   "private": true,
   "type": "module",
@@ -12,7 +12,7 @@
     "convex": "catalog:"
   },
   "devDependencies": {
-    "@monorepo-template/config": "workspace:*",
+    "@dev-mesh/config": "workspace:*",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

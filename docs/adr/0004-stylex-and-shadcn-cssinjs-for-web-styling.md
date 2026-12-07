@@ -4,7 +4,7 @@
 - **Date:** 2026-12-03
 - **Applies to:** `packages/web-ui`, `packages/tokens`, `apps/web-hono`, `apps/web-elysia`,
   `apps/fullstack-fn-only`, `apps/fullstack-fn-and-convex`
-- **Implemented in:** [PR #33](https://github.com/niway-dev/monorepo-template/pull/33) (merged,
+- **Implemented in:** [PR #33](https://github.com/niway-dev/dev-mesh/pull/33) (merged,
   commit `f776704`)
 
 ## Context
@@ -26,7 +26,7 @@ system, a token set to re-skin from, and components that can be added later with
 3. **Niway design-system values are mapped onto the standard shadcn CSS variables** (`--background`,
    `--primary`, ...) in `packages/tokens/css/theme.css`, with a `.dark` class theme. Registry
    components work unedited. Niway-named StyleX tokens (`packages/tokens/stylex/tokens.stylex.ts`,
-   imported as `@monorepo-template/tokens/tokens.stylex`) cover spacing, type and radius for app
+   imported as `@dev-mesh/tokens/tokens.stylex`) cover spacing, type and radius for app
    screens.
 4. **Tailwind was removed in one step, not after a transition.** A fresh template has no product
    screens to protect, so there is nothing to keep working during a move.

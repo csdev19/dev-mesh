@@ -117,7 +117,7 @@ describe("resolveApp and tagFor", () => {
   });
   test("the tag is the project name plus the app folder name", () => {
     expect(tagFor("@my-project/root", "apps/web-hono")).toBe("my-project-web-hono");
-    expect(tagFor("monorepo-template", "apps/web-hono")).toBe("monorepo-template-web-hono");
+    expect(tagFor("dev-mesh", "apps/web-hono")).toBe("dev-mesh-web-hono");
   });
   test("a placeholder workspace id is not a workspace id", () => {
     expect(isWorkspaceId("<infisical-project-id>")).toBe(false);

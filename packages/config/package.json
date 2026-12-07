@@ -1,5 +1,5 @@
 {
-  "name": "@monorepo-template/config",
+  "name": "@dev-mesh/config",
   "version": "0.0.0",
   "private": true
 }

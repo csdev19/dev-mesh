@@ -1,4 +1,4 @@
-# @monorepo-template/infra-db — Package Spec
+# @dev-mesh/infra-db — Package Spec
 
 ```
 src/

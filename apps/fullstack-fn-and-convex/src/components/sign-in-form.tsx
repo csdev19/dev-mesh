@@ -3,8 +3,8 @@ import { useRouter } from "@tanstack/react-router";
 import * as stylex from "@stylexjs/stylex";
 import { toast } from "sonner";
 import z from "zod";
-import { Button, Field, FieldError, FieldLabel, Input } from "@monorepo-template/web-ui";
-import { tokens } from "@monorepo-template/tokens/tokens.stylex";
+import { Button, Field, FieldError, FieldLabel, Input } from "@dev-mesh/web-ui";
+import { tokens } from "@dev-mesh/tokens/tokens.stylex";
 import { authClient } from "@/lib/auth/auth-client";
 
 const styles = stylex.create({

@@ -1,14 +1,6 @@
-name: Deploy Backend and Frontend to Production
-
-# Tier: release (deploy on push to `production`). Not yet gated by a `verify` job —
-# the hub's rule R1 applies here too; the web/server pass that adopts the full
-# release-gated model is recorded as follow-up work in docs/adr/0003-desktop-ci-pipelines.md.
+name: Deploy to Production
 
 on:
-  # just to testing
-  # pull_request:
-  #   branches:
-  #     - production
   push:
     branches:
       - production
@@ -32,34 +24,28 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Build packages only
-        run: bun run build --filter='@monorepo-template/*'
+        run: bun run build --filter='@dev-mesh/*'
 
-      # `bun run deploy` is `varlock-wrangler deploy`: it resolves each app's Varlock
-      # schema from the process env and uploads the __VARLOCK_ENV secret the Worker
-      # reads at runtime. Never deploy with cloudflare/wrangler-action: its `secrets:`
-      # list skips that upload. Each step passes exactly what the app's schema declares.
-      # wrangler itself is the apps' devDependency, found on PATH by `bun run`.
-
-      - name: Build Frontend (web-elysia) step
-        working-directory: apps/web-elysia
+      - name: Build app
+        working-directory: apps/fullstack-fn-and-convex
         env:
-          VITE_SERVER_URL: ${{ vars.VITE_SERVER_URL }}
+          VITE_CONVEX_URL: ${{ vars.VITE_CONVEX_URL }}
+          BETTER_AUTH_URL: ${{ vars.BETTER_AUTH_URL }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
+          JWT_PRIVATE_JWK: ${{ secrets.JWT_PRIVATE_JWK }}
+          JWT_KID: ${{ secrets.JWT_KID }}
         run: bun run build
 
-      - name: Deploy Frontend (web-elysia) to Cloudflare Workers 🚀
-        working-directory: apps/web-elysia
+      - name: Deploy to Cloudflare Workers
+        working-directory: apps/fullstack-fn-and-convex
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          VITE_SERVER_URL: ${{ vars.VITE_SERVER_URL }}
-        run: bun run deploy
-
-      - name: Deploy Backend (server-elysia) to Cloudflare Workers 🚀
-        working-directory: apps/server-elysia
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          VITE_CONVEX_URL: ${{ vars.VITE_CONVEX_URL }}
+          BETTER_AUTH_URL: ${{ vars.BETTER_AUTH_URL }}
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          CORS_ORIGIN: ${{ vars.CORS_ORIGIN }}
           BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
+          JWT_PRIVATE_JWK: ${{ secrets.JWT_PRIVATE_JWK }}
+          JWT_KID: ${{ secrets.JWT_KID }}
         run: bun run deploy

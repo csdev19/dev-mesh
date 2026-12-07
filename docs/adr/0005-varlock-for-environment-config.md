@@ -9,7 +9,7 @@
 
 ## Context
 
-Each Cloudflare app parsed its environment with a Zod schema from `@monorepo-template/infra-env`.
+Each Cloudflare app parsed its environment with a Zod schema from `@dev-mesh/infra-env`.
 That gave validation at startup and nothing else: no record of which values are secret, no
 protection against a secret reaching a client bundle or a log line, and a separate `.env.example`
 per app that drifted from the schema. Wrangler loaded the dotenv files in dev; deploys relied on

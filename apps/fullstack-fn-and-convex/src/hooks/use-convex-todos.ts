@@ -1,7 +1,7 @@
 import { convexQuery } from "@convex-dev/react-query";
 import { useQuery } from "@tanstack/react-query";
 import { useMutation } from "convex/react";
-import { api } from "@monorepo-template/convex-api/convex/_generated/api";
+import { api } from "@dev-mesh/convex-api/convex/_generated/api";
 
 export const useConvexTodos = () => {
   return useQuery(convexQuery(api.todos.list, {}));

@@ -1,6 +1,6 @@
 import { Loader2 } from "lucide-react";
 import * as stylex from "@stylexjs/stylex";
-import { tokens } from "@monorepo-template/tokens/tokens.stylex";
+import { tokens } from "@dev-mesh/tokens/tokens.stylex";
 
 const spin = stylex.keyframes({
   from: { transform: "rotate(0deg)" },

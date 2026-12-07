@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { toast } from "sonner";
 import * as stylex from "@stylexjs/stylex";
-import { tokens } from "@monorepo-template/tokens/tokens.stylex";
+import { tokens } from "@dev-mesh/tokens/tokens.stylex";
 import {
   Badge,
   Button,
@@ -29,7 +29,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "@monorepo-template/web-ui";
+} from "@dev-mesh/web-ui";
 import { Plus, Trash2, ChevronLeft, ChevronRight, Tag, Pencil } from "lucide-react";
 import { useState } from "react";
 import {

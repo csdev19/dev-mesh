@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import * as stylex from "@stylexjs/stylex";
-import { tokens } from "@monorepo-template/tokens/tokens.stylex";
+import { tokens } from "@dev-mesh/tokens/tokens.stylex";
 
 import UserMenu from "./user-menu";
 import type { AuthSession } from "@/lib/auth/types";

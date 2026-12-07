@@ -1,0 +1,30 @@
+{
+  "name": "@dev-mesh/cli",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Dev Mesh CLI and local device agent",
+  "bin": {
+    "dev-mesh": "./src/index.ts"
+  },
+  "type": "module",
+  "scripts": {
+    "build": "bun build src/index.ts --outdir dist --target bun",
+    "dev": "bun run src/index.ts",
+    "clean": "rm -rf dist",
+    "check-types": "tsc --noEmit",
+    "lint": "oxlint src",
+    "lint:fix": "oxlint --fix src",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@dev-mesh/crypto": "workspace:*",
+    "@dev-mesh/domain": "workspace:*"
+  },
+  "devDependencies": {
+    "@dev-mesh/config": "workspace:*",
+    "@types/bun": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "packageManager": "bun@1.3.4"
+}

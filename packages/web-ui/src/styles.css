@@ -1,4 +1,4 @@
-@import "@monorepo-template/tokens/css/theme.css";
+@import "@dev-mesh/tokens/css/theme.css";
 
 /* The base rules sit in a layer declared before StyleX's priority layers, so any component style
    wins over them. Unlayered CSS would beat every layer and override component colors. */

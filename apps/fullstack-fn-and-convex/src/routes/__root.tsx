@@ -8,7 +8,7 @@ import { HeadContent, Outlet, Scripts, createRootRouteWithContext } from "@tanst
 import { TanStackRouterDevtools } from "@tanstack/react-router-devtools";
 
 import * as stylex from "@stylexjs/stylex";
-import { Toaster } from "@monorepo-template/web-ui";
+import { Toaster } from "@dev-mesh/web-ui";
 
 import Header from "../components/header";
 import appCss from "../index.css?url";

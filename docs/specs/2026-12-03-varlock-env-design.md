@@ -1,11 +1,11 @@
 # Replace `infra-env` with Varlock
 
 Status: GSD spec, written without a design conversation; every assumption is a row below.
-Tracker: [NIW2-948](https://linear.app/niway/issue/NIW2-948/monorepo-template-replace-infra-env-with-varlock)
+Tracker: [NIW2-948](https://linear.app/niway/issue/NIW2-948/dev-mesh-replace-infra-env-with-varlock)
 
 ## One minute
 
-**Summary.** The template validates environment variables with `@monorepo-template/infra-env`, a
+**Summary.** The template validates environment variables with `@dev-mesh/infra-env`, a
 49-line package of Zod schemas that each app parses at startup. This change deletes that package
 and gives every Cloudflare app a committed `.env.schema` read by [Varlock](https://github.com/dmno-dev/varlock)
 (v1.25): types, sensitivity and validation are declared per variable, typed `ENV` access is
@@ -28,7 +28,7 @@ in dev and on deploy. Sensitive values are redacted from logs and blocked from c
 
 **Criteria.**
 
-- [ ] VL-1 `packages/infra-env` no longer exists and no file references `@monorepo-template/infra-env`.
+- [ ] VL-1 `packages/infra-env` no longer exists and no file references `@dev-mesh/infra-env`.
 - [ ] VL-2 Each of server-hono, server-elysia, web-hono, web-elysia, fullstack-fn-only and
       fullstack-fn-and-convex has a `.env.schema` declaring exactly the variables its old Zod schema
       declared, with the same rules (URL where it was `z.url()`, a comma-separated list for
