@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { DeviceRole } from "@dev-mesh/domain/schemas";
 import { GuestBanner } from "../Banners";
@@ -19,6 +19,7 @@ const node = (overrides: Partial<NodeView> = {}): NodeView => ({
   lastSeenAt: undefined,
   metrics: null,
   revokedAt: undefined,
+  signPublicKey: "abc",
   ...overrides,
 });
 
@@ -67,5 +68,28 @@ describe("GuestBanner", () => {
     expect(screen.queryByRole("button", { name: "Sign out" })).not.toBeInTheDocument();
     rerender(<GuestBanner role="runner" onSignOut={onSignOut} />);
     expect(screen.queryByRole("button", { name: "Sign out" })).not.toBeInTheDocument();
+  });
+});
+
+describe("owner key fingerprint in the Nodes view", () => {
+  it("shows an owner device's fingerprint, and none for a runner", async () => {
+    render(
+      <NodesView
+        nodes={[
+          node({ id: "dev-o", name: "laptop", role: "owner", signPublicKey: "abc" }),
+          node({ id: "dev-r", name: "server", role: "runner", signPublicKey: "abd" }),
+        ]}
+        role="owner"
+        now={1_000}
+        pairing={null}
+        onRevoke={vi.fn()}
+        onRotate={vi.fn()}
+      />,
+    );
+    // sha256("abc") starts with ba7816bf8f01cfea.
+    await waitFor(() =>
+      expect(screen.getByLabelText("Key fingerprint")).toHaveTextContent("ba78 16bf 8f01 cfea"),
+    );
+    expect(screen.getAllByLabelText("Key fingerprint")).toHaveLength(1);
   });
 });

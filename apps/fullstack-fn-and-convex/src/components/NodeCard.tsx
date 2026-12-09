@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
+import { signKeyFingerprint } from "@dev-mesh/crypto";
 import { tokens } from "@dev-mesh/tokens/tokens.stylex";
 import { Badge, Button } from "@dev-mesh/web-ui";
 import { ROLE_LABEL } from "@/lib/roles/gating";
@@ -20,6 +21,7 @@ const styles = stylex.create({
     color: "var(--card-foreground)",
   },
   revoked: { opacity: 0.55 },
+  fingerprint: { fontFamily: tokens.fontMono, userSelect: "all" },
   head: { display: "flex", alignItems: "center", gap: tokens.space2, minWidth: 0 },
   name: {
     margin: 0,
@@ -116,6 +118,10 @@ export function NodeCard({
         )}
       </div>
 
+      {node.role === "owner" && node.status !== "revoked" && (
+        <KeyFingerprint signPublicKey={node.signPublicKey} />
+      )}
+
       {metrics !== null && node.status !== "revoked" && (
         <div {...stylex.props(styles.meters)}>
           <Meter label="cpu" pct={metrics.cpuPct} dim={dim} />
@@ -179,5 +185,34 @@ export function NodeCard({
         </div>
       )}
     </article>
+  );
+}
+
+/**
+ * An owner device's signing-key fingerprint (first 16 hex of its SHA-256). A host
+ * pins another owner only after a person compares this with what that owner's own
+ * device shows (`dev-mesh trust <deviceId>` on the host).
+ */
+function KeyFingerprint({ signPublicKey }: { readonly signPublicKey: string }) {
+  const [fingerprint, setFingerprint] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    signKeyFingerprint(signPublicKey)
+      .then((value) => {
+        if (!cancelled) setFingerprint(value);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [signPublicKey]);
+  if (fingerprint === null) return null;
+  return (
+    <div {...stylex.props(styles.meta)}>
+      <span>key fingerprint</span>
+      <code aria-label="Key fingerprint" {...stylex.props(styles.fingerprint)}>
+        {fingerprint}
+      </code>
+    </div>
   );
 }

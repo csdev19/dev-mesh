@@ -32,6 +32,8 @@ export interface NodeView {
   readonly lastSeenAt: number | undefined;
   readonly metrics: NodeMetrics | null;
   readonly revokedAt: number | undefined;
+  /** The device's signing public key; its fingerprint is what an owner compares out-of-band. */
+  readonly signPublicKey: string;
 }
 
 export const clampPct = (value: number): number =>
@@ -73,6 +75,7 @@ export function buildNodeViews(input: BuildNodeViewsInput): NodeView[] {
       isSelf,
       capabilities: device.capabilities,
       tailscaleHost: device.tailscaleHost,
+      signPublicKey: device.signPublicKey,
       lastSeenAt:
         status === "offline" && presence !== undefined && presence.lastDisconnected > 0
           ? presence.lastDisconnected
