@@ -230,7 +230,7 @@ export interface ProposeRemoteEditInput {
   readonly targetDeviceId: string;
   readonly definition: ActionDefinition;
   readonly versionHash: string;
-  /** Ed25519 signature over the `action-proposal/v1` payload; needed for `trustOwners` hosts. */
+  /** Ed25519 signature over the `action-proposal/v2` payload; needed for `trustOwners` hosts. */
   readonly proposerSignature?: string | undefined;
   /** `issuedAt` covered by `proposerSignature`. */
   readonly proposedAt: number;
