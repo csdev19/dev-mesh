@@ -53,7 +53,7 @@ async function deriveBoxKey(
     {
       name: "HKDF",
       hash: "SHA-256",
-      salt: ephemeralPublic,
+      salt: ephemeralPublic as BufferSource,
       info: utf8Encode(`dev-mesh/sealed-box/v1\n${context}`),
     },
     hkdfKey,
