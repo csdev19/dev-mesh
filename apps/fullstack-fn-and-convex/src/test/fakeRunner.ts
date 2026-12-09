@@ -240,7 +240,7 @@ export function createFakeRunner(options: FakeRunnerOptions, now: () => number =
     },
     resizes(link: RunnerLink = links.at(-1)!) {
       return link.received
-        .filter((frame) => frame.type === "resize")
+        .filter((frame) => frame.type === "resize" || frame.type === "open")
         .map((frame) => decodeResizePayload(frame.payload));
     },
   };

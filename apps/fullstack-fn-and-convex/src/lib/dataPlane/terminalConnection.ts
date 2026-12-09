@@ -139,7 +139,7 @@ export interface TerminalConnectionDeps {
   readonly plan: AttachPlan;
   /** Candidate routes, Route 1 first. */
   readonly routes: readonly AttachRoute[];
-  readonly createTransport: (route: AttachRoute, roomId: string) => Transport;
+  readonly createTransport: (route: AttachRoute, roomId: string, sessionName: string) => Transport;
   /** Screen bytes from the host, in order. */
   readonly onOutput: (bytes: Uint8Array) => void;
   readonly onState: (state: ConnectionState) => void;
@@ -200,7 +200,7 @@ export function createTerminalConnection(deps: TerminalConnectionDeps): Terminal
 
   function connectRoute(route: AttachRoute): Promise<ConnectResult> {
     return new Promise<ConnectResult>((resolve) => {
-      const transport = deps.createTransport(route, plan.roomId);
+      const transport = deps.createTransport(route, plan.roomId, plan.sessionName);
       let settled = false;
       let done = false;
       let ready = false;
@@ -302,8 +302,15 @@ export function createTerminalConnection(deps: TerminalConnectionDeps): Terminal
             payload: new Uint8Array(0),
           }).catch(() => undefined);
         });
+        // The host only spawns the tmux attach after this `open` frame; it carries the
+        // initial size, and later size changes use `resize`.
         const size = deps.initialSize();
-        resize(size.cols, size.rows);
+        void sealAndSend({
+          channel: "pty",
+          streamId: PTY_STREAM_ID,
+          type: "open",
+          payload: encodeResizePayload(size.cols, size.rows),
+        }).catch(() => fail("Could not send to the host."));
       }
 
       async function onPayload(payload: Uint8Array) {

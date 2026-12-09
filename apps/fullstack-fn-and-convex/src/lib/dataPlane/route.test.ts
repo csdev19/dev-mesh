@@ -85,13 +85,20 @@ describe("route auto-selection", () => {
 });
 
 describe("routeSocketUrl", () => {
-  it("uses the tailscale pointer as published", () => {
-    expect(routeSocketUrl(direct, "x".repeat(22))).toBe(TS_URL);
+  it("adds the tmux session name to the tailscale pointer, replacing any published query", () => {
+    expect(routeSocketUrl(direct, "x".repeat(22), "main")).toBe(`${TS_URL}?session=main`);
+    expect(
+      routeSocketUrl(
+        { kind: "tailscale_serve", url: `${TS_URL}?session=evil` },
+        "x".repeat(22),
+        "main",
+      ),
+    ).toBe(`${TS_URL}?session=main`);
   });
 
   it("builds the relay URL from this browser's own room id with role=browser", async () => {
     const roomId = await deriveRoomId("A".repeat(43), "dev_host", "main", "pty");
-    expect(routeSocketUrl(relay, roomId)).toBe(
+    expect(routeSocketUrl(relay, roomId, "main")).toBe(
       `wss://relay.example.com/rooms-base/rooms/${roomId}?role=browser`,
     );
   });
@@ -101,6 +108,7 @@ describe("routeSocketUrl", () => {
     const url = routeSocketUrl(
       { kind: "e2ee_relay", url: "wss://relay.example.com/rooms/attackerroomid_attackerroomid" },
       roomId,
+      "main",
     );
     expect(url).toContain(roomId);
     expect(url).not.toContain("attackerroomid");
@@ -108,6 +116,6 @@ describe("routeSocketUrl", () => {
   });
 
   it("rejects a malformed room id", () => {
-    expect(() => routeSocketUrl(relay, "short")).toThrow(RangeError);
+    expect(() => routeSocketUrl(relay, "short", "main")).toThrow(RangeError);
   });
 });

@@ -101,13 +101,18 @@ export function chooseRoute(
 const ROOMS_SUFFIX = /\/rooms\/[A-Za-z0-9_-]+\/?$/;
 
 /**
- * The socket URL for a route. Route 1 is used exactly as published. Route 2 is
+ * The socket URL for a route. Route 1 is the published address plus `?session=<tmux name>`, which the host's bridge requires. Route 2 is
  * the relay's base (a published `/rooms/<id>` tail is dropped) with THIS
  * browser's own derived room id and `?role=browser`, so a host cannot steer the
  * browser into a room it did not derive.
  */
-export function routeSocketUrl(route: AttachRoute, roomId: string): string {
-  if (route.kind === "tailscale_serve") return route.url;
+export function routeSocketUrl(route: AttachRoute, roomId: string, sessionName: string): string {
+  if (route.kind === "tailscale_serve") {
+    const direct = new URL(route.url);
+    direct.search = "";
+    direct.searchParams.set("session", sessionName);
+    return direct.toString();
+  }
   if (!ROOM_ID_PATTERN.test(roomId)) throw new RangeError("Invalid relay room id");
   const base = new URL(route.url);
   base.pathname = base.pathname.replace(ROOMS_SUFFIX, "");

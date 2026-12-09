@@ -120,7 +120,7 @@ describe("terminal connection over Route 1 (full handshake with an in-memory hos
     // First frame after the handshake: the terminal size, on the pty stream.
     await until(() => link.received.length > 0);
     expect(w.runner.resizes()).toEqual([{ cols: 80, rows: 24 }]);
-    expect(link.received[0]).toMatchObject({ channel: "pty", streamId: 1, type: "resize" });
+    expect(link.received[0]).toMatchObject({ channel: "pty", streamId: 1, type: "open" });
 
     expect(w.connection.send(new TextEncoder().encode("ls\n"))).toBe(true);
     await flush();

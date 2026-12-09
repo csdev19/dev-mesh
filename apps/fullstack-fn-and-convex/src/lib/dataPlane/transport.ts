@@ -5,8 +5,9 @@ import { RELAY_CONTROL, decodeRelayEnvelope, encodeRelayEnvelope } from "@dev-me
  * (handshake, sealed frames, reconnects) sees `Transport`: a pipe of opaque
  * payloads that tells it when the initiator may speak.
  *
- * - `DirectWsTransport` (Route 1): the raw WebSocket carries handshake messages
- *   and sealed frames as they are; "ready" is the socket opening.
+ * - `DirectWsTransport` (Route 1): the Tailscale WebSocket carries the same
+ *   relay envelope as Route 2 (the host's bridge speaks one wire format on both
+ *   routes); "ready" is the socket opening, since no relay announces the peer.
  * - `RelayTransport` (Route 2): every payload travels in the relay's 5-byte
  *   envelope; "ready" is the relay's `peer-joined` control message, because the
  *   hello is only useful once the runner is in the room.
@@ -123,7 +124,7 @@ function openPipe(
   return pipe;
 }
 
-/** Route 1: handshake and sealed frames travel raw over the Tailscale WebSocket. */
+/** Route 1: the same envelope as the relay, but "ready" is the socket opening (no relay control messages). */
 export function createDirectWsTransport(url: string, factory: SocketFactory): Transport {
   let pipe: Pipe | null = null;
   return {
@@ -134,11 +135,16 @@ export function createDirectWsTransport(url: string, factory: SocketFactory): Tr
         factory,
         handlers,
         (p) => p.markReady(),
-        (p, bytes) => p.handlers.onPayload(bytes),
+        (p, bytes) => {
+          const decoded = decodeRelayEnvelope(bytes);
+          if (!decoded.ok) return p.finish({ code: CLOSE_PROTOCOL_ERROR, reason: "bad envelope" });
+          // Only the runner's frames matter; anything else is a reflection or noise.
+          if (decoded.sender === "runner") p.handlers.onPayload(decoded.payload);
+        },
       );
     },
     send(payload) {
-      pipe?.socket.send(payload);
+      pipe?.socket.send(encodeRelayEnvelope("browser", payload));
     },
     close(code = CLOSE_NORMAL, reason = "") {
       pipe?.finish({ code, reason });

@@ -86,7 +86,7 @@ export interface TerminalDrawerProps {
   readonly target: TerminalTarget | null;
   /** Builds the attach plan; refuses a guest or runner. */
   readonly attach: (target: TerminalTarget) => Promise<AppResult<AttachPlan>>;
-  readonly createTransport: (route: AttachRoute, roomId: string) => Transport;
+  readonly createTransport: (route: AttachRoute, roomId: string, sessionName: string) => Transport;
   /** Defaults to the xterm.js binding (loaded on demand, client only). */
   readonly loadSurface?: SurfaceLoader | undefined;
   readonly scheduler?: Scheduler | undefined;

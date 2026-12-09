@@ -65,7 +65,7 @@ const bytes = (...values: number[]) => new Uint8Array(values);
 const control = (code: number) => encodeRelayEnvelope(0 as never, bytes(code)).buffer;
 
 describe("direct transport (Route 1)", () => {
-  it("is ready when the socket opens, and carries raw payloads both ways", () => {
+  it("is ready when the socket opens, and wraps payloads in the relay envelope both ways", () => {
     const h = harness();
     const transport = createDirectWsTransport("wss://h.tail1.ts.net/mesh-pty", h.factory);
     transport.open(h.handlers);
@@ -76,10 +76,23 @@ describe("direct transport (Route 1)", () => {
     expect(h.events).toEqual(["ready"]);
 
     transport.send(bytes(1, 2, 3));
-    expect([...h.sockets[0]!.sent[0]!]).toEqual([1, 2, 3]);
+    const sent = decodeRelayEnvelope(h.sockets[0]!.sent[0]!);
+    expect(sent.ok && sent.sender).toBe("browser");
+    expect(sent.ok && [...sent.payload]).toEqual([1, 2, 3]);
 
-    h.sockets[0]!.receive(bytes(9, 8).buffer);
+    h.sockets[0]!.receive(encodeRelayEnvelope("runner", bytes(9, 8)).buffer);
     expect([...h.payloads[0]!]).toEqual([9, 8]);
+  });
+
+  it("ignores envelopes that are not from the runner and closes on a malformed one", () => {
+    const h = harness();
+    const transport = createDirectWsTransport("wss://h.tail1.ts.net/mesh-pty", h.factory);
+    transport.open(h.handlers);
+    h.sockets[0]!.open();
+    h.sockets[0]!.receive(encodeRelayEnvelope("browser", bytes(1)).buffer);
+    expect(h.payloads).toEqual([]);
+    h.sockets[0]!.receive(bytes(255).buffer);
+    expect(h.closes[0]).toMatchObject({ code: 1002, reason: "bad envelope" });
   });
 
   it("reports a refused connection as a close that was never ready", () => {
