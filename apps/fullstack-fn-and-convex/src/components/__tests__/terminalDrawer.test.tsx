@@ -10,6 +10,7 @@ import { fakeSurfaceLoader } from "../../test/fakeSurface";
 import { createAttachPlan } from "@/lib/dataPlane/attach";
 import type { WebCredentials } from "@/lib/web-keystore/credentials";
 import { buildSessionGroups } from "@/lib/views/sessions";
+import type { HostKeyTrust } from "@/lib/services/deviceActions";
 import { TerminalAccessoryBar } from "../TerminalAccessoryBar";
 import { TerminalDrawer, type TerminalTarget } from "../TerminalDrawer";
 
@@ -120,7 +121,7 @@ describe("TerminalDrawer", () => {
     };
   });
 
-  function setup(credentials = owner) {
+  function setup(credentials = owner, hostKey?: HostKeyTrust) {
     const runner = createFakeRunner({
       runnerSignPublicKey: runnerKeys.publicKey,
       runnerSignPrivateKey: runnerKeys.privateKey,
@@ -132,13 +133,17 @@ describe("TerminalDrawer", () => {
     const clock = createManualScheduler();
     const surface = fakeSurfaceLoader();
     const onClose = vi.fn();
-    const attach = (t: TerminalTarget) =>
-      createAttachPlan({
+    const attach = async (t: TerminalTarget) => {
+      const plan = await createAttachPlan({
         credentials,
         targetDeviceId: t.group.deviceId,
         sessionName: t.session.tmuxName,
         runnerSignPublicKey: t.group.signPublicKey,
       });
+      return plan.error === null && hostKey !== undefined
+        ? { data: { ...plan.data, hostKey }, error: null }
+        : plan;
+    };
     const ui = (
       <TerminalDrawer
         target={target}
@@ -197,6 +202,48 @@ describe("TerminalDrawer", () => {
     surface.surface.appCursor = true;
     await userEvent.click(screen.getByRole("button", { name: "Arrow up" }));
     await until(() => sentData(runner).includes("\x1bOA"));
+  });
+
+  it("shows the host fingerprint and a first-use banner, and pins only after attaching", async () => {
+    const commit = vi.fn(async () => undefined);
+    const { runner, ui } = setup(owner, {
+      firstUse: true,
+      fingerprint: "ab12 cd34 ef56 7890",
+      commit,
+    });
+    render(ui);
+    const banner = await screen.findByTestId("first-use-banner");
+    expect(banner).toHaveTextContent(/First connection to this host/);
+    expect(banner).toHaveTextContent(/dev-mesh status/);
+    expect(banner).toHaveTextContent("ab12 cd34 ef56 7890");
+    expect(screen.getByTestId("host-fingerprint")).toHaveTextContent("ab12 cd34 ef56 7890");
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Attached."), {
+      timeout: 4000,
+    });
+    expect(runner.links).toHaveLength(1);
+    expect(commit).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not pin a first-use key when the attach never succeeds", async () => {
+    const commit = vi.fn(async () => undefined);
+    const { runner, ui } = setup(owner, { firstUse: true, fingerprint: "ab12", commit });
+    runner.behavior.tailscale_serve = "refuse";
+    runner.behavior.e2ee_relay = "refuse";
+    render(ui);
+    await screen.findByTestId("first-use-banner");
+    await flush();
+    expect(commit).not.toHaveBeenCalled();
+  });
+
+  it("shows no first-use banner for a host whose key is already pinned", async () => {
+    const { ui } = setup(owner, {
+      firstUse: false,
+      fingerprint: "ab12 cd34 ef56 7890",
+      commit: async () => undefined,
+    });
+    render(ui);
+    await screen.findByTestId("host-fingerprint");
+    expect(screen.queryByTestId("first-use-banner")).not.toBeInTheDocument();
   });
 
   it("announces the terminal size and follows resizes", async () => {

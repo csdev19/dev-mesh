@@ -23,7 +23,7 @@ import {
   type RotateWorkspaceKeyOutput,
   type SendInboxItemOutput,
 } from "@dev-mesh/application";
-import { hashToken } from "@dev-mesh/crypto";
+import { hashToken, signKeyFingerprint } from "@dev-mesh/crypto";
 import type { InboxPage, IInboxPort, IPairingPort } from "@dev-mesh/domain/repositories";
 import {
   ActionDefinitionSchema,
@@ -41,6 +41,23 @@ import type { WebKeyStore } from "../web-keystore/keyStore";
 import { asCredentialStore, asTrustStore } from "../web-keystore/portAdapters";
 import { sanitizeRunOutput, type RunOutputResult } from "../views/runOutput";
 import { createAttachPlan, type AttachPlan } from "../dataPlane/attach";
+
+/**
+ * What the browser knows about the host key a terminal attach will verify. On
+ * first use nothing has vouched for the key except the control plane, so the
+ * drawer shows the fingerprint and pins the key (`commit`) only once attached.
+ */
+export interface HostKeyTrust {
+  /** No pairing pin and no earlier attach: the key comes from the control plane only. */
+  readonly firstUse: boolean;
+  /** Short fingerprint of the host key, as `dev-mesh status` prints it on that machine. */
+  readonly fingerprint: string;
+  /** Remembers the key after the first successful attach; a no-op afterwards. */
+  readonly commit: () => Promise<void>;
+}
+
+/** An attach plan together with what the browser knows about the host key it will verify. */
+export type AttachPlanWithTrust = AttachPlan & { readonly hostKey: HostKeyTrust };
 
 export interface DeviceActionsDeps {
   readonly credentials: WebCredentials;
@@ -277,27 +294,62 @@ export function createDeviceActions(deps: DeviceActionsDeps) {
      * Prepares one terminal attach: the opaque room id, this browser's identity and
      * a minter for single-use attach tickets signed with its owner key. A guest or
      * runner is refused here, before any key is read, so a terminal button that is
-     * not rendered is not callable either. When this browser pinned the host's key
-     * at pairing, that pin, not the control plane's listing, is what the host must
-     * prove; a listing that disagrees with the pin is refused.
+     * not rendered is not callable either. Which key the host must prove, in order:
+     * the key pinned at pairing; else the key remembered from the first attach
+     * (trust on first use: the drawer shows its fingerprint and calls `hostKey.commit`
+     * once attached); else, for a first attach, the control plane's listing. A key that
+     * differs from a pin is fatal and never replaces it.
      */
     attachTerminal: (input: {
       readonly targetDeviceId: string;
       readonly sessionName: string;
       readonly runnerSignPublicKey: string;
-    }): Promise<AppResult<AttachPlan>> =>
+    }): Promise<AppResult<AttachPlanWithTrust>> =>
       guarded("openTerminal", async () => {
-        const pinned = await trust.get(input.targetDeviceId);
-        if (pinned !== null && pinned.signPublicKey !== input.runnerSignPublicKey) {
-          return refuse("The host's key differs from the one pinned at pairing. Not attaching.");
+        const changed = () =>
+          refuse<AttachPlanWithTrust>("Host key changed — re-pair or verify this device.");
+        const withTrust = async (
+          signPublicKey: string,
+          firstUse: boolean,
+        ): Promise<AppResult<AttachPlanWithTrust>> => {
+          const planned = await createAttachPlan({
+            credentials,
+            targetDeviceId: input.targetDeviceId,
+            sessionName: input.sessionName,
+            runnerSignPublicKey: signPublicKey,
+            ...(deps.now ? { now: deps.now } : {}),
+          });
+          if (planned.error !== null) return planned;
+          const hostKey: HostKeyTrust = {
+            firstUse,
+            fingerprint: await signKeyFingerprint(signPublicKey),
+            // Called by the drawer once the handshake proved the host holds this key.
+            commit: async () => {
+              if (!firstUse) return;
+              await keyStore.pinHostKey(
+                credentials.workspaceId,
+                input.targetDeviceId,
+                signPublicKey,
+                (deps.now ?? Date.now)(),
+              );
+            },
+          };
+          return { data: { ...planned.data, hostKey }, error: null };
+        };
+
+        // A key verified at pairing outranks everything the control plane lists.
+        const paired = await trust.get(input.targetDeviceId);
+        if (paired !== null) {
+          if (paired.signPublicKey !== input.runnerSignPublicKey) return changed();
+          return withTrust(paired.signPublicKey, false);
         }
-        return createAttachPlan({
-          credentials,
-          targetDeviceId: input.targetDeviceId,
-          sessionName: input.sessionName,
-          runnerSignPublicKey: pinned?.signPublicKey ?? input.runnerSignPublicKey,
-          ...(deps.now ? { now: deps.now } : {}),
-        });
+        // Otherwise the key remembered from the first attach; it is never updated.
+        const seen = await keyStore.getHostKey(credentials.workspaceId, input.targetDeviceId);
+        if (seen !== null) {
+          if (seen !== input.runnerSignPublicKey) return changed();
+          return withTrust(seen, false);
+        }
+        return withTrust(input.runnerSignPublicKey, true);
       }),
 
     // -- Inbox (every role) ------------------------------------------------------

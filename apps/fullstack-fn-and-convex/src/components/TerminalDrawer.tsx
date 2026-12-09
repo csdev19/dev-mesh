@@ -12,6 +12,7 @@ import {
   type TerminalConnection,
 } from "@/lib/dataPlane/terminalConnection";
 import type { Transport } from "@/lib/dataPlane/transport";
+import type { HostKeyTrust } from "@/lib/services/deviceActions";
 import {
   applyKeyboardInput,
   INITIAL_ACCESSORY_STATE,
@@ -65,6 +66,24 @@ const styles = stylex.create({
     color: "var(--muted-foreground)",
     flexShrink: 0,
   },
+  fingerprint: {
+    fontFamily: tokens.fontMono,
+    fontSize: tokens.fontSizeCaption,
+    color: "var(--muted-foreground)",
+  },
+  banner: {
+    margin: 0,
+    paddingInline: tokens.space3,
+    paddingBlock: tokens.space2,
+    fontSize: tokens.fontSizeCaption,
+    backgroundColor: "var(--muted)",
+    color: "var(--foreground)",
+    borderBottomWidth: 1,
+    borderBottomStyle: "solid",
+    borderBottomColor: "var(--border)",
+    flexShrink: 0,
+    overflowWrap: "anywhere",
+  },
   statusWarn: { color: "var(--foreground)", backgroundColor: "var(--muted)" },
   screen: {
     flexGrow: 1,
@@ -85,7 +104,9 @@ export interface TerminalDrawerProps {
   /** The session to attach to; `null` keeps the drawer closed. */
   readonly target: TerminalTarget | null;
   /** Builds the attach plan; refuses a guest or runner. */
-  readonly attach: (target: TerminalTarget) => Promise<AppResult<AttachPlan>>;
+  readonly attach: (
+    target: TerminalTarget,
+  ) => Promise<AppResult<AttachPlan & { readonly hostKey?: HostKeyTrust | undefined }>>;
   readonly createTransport: (route: AttachRoute, roomId: string, sessionName: string) => Transport;
   /** Defaults to the xterm.js binding (loaded on demand, client only). */
   readonly loadSurface?: SurfaceLoader | undefined;
@@ -166,6 +187,7 @@ function OpenDrawer({
   const [ctrl, setCtrl] = useState(false);
   const [state, setState] = useState<ConnectionState | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [hostKey, setHostKey] = useState<HostKeyTrust | null>(null);
 
   const setAccessory = (next: AccessoryState) => {
     accessoryRef.current = next;
@@ -202,6 +224,8 @@ function OpenDrawer({
         return;
       }
       const live = surface;
+      const pending = plan.data.hostKey;
+      if (pending !== undefined) setHostKey(pending);
       connection = createTerminalConnection({
         plan: plan.data,
         routes: target.session.routes,
@@ -213,6 +237,8 @@ function OpenDrawer({
           if (!disposed) setState(next);
         },
         onAttached: ({ reconnect }) => {
+          // The handshake proved the host holds the key the fingerprint was shown for.
+          void pending?.commit().catch(() => undefined);
           // tmux repaints the whole screen on attach: start from a clean one.
           if (reconnect) live.reset();
           live.focus();
@@ -316,6 +342,11 @@ function OpenDrawer({
         <h2 {...stylex.props(styles.title)}>
           {target.session.tmuxName} <span>on {target.group.hostName}</span>
         </h2>
+        {hostKey !== null && (
+          <span data-testid="host-fingerprint" {...stylex.props(styles.fingerprint)}>
+            Host key {hostKey.fingerprint}
+          </span>
+        )}
         <Badge variant="secondary">{TRANSPORT_BADGE[route]}</Badge>
         {(phase === "reconnecting" || phase === "failed") && (
           <Button size="sm" variant="outline" onClick={() => connectionRef.current?.reconnectNow()}>
@@ -326,6 +357,12 @@ function OpenDrawer({
           Detach
         </Button>
       </div>
+      {hostKey?.firstUse === true && (
+        <p role="note" data-testid="first-use-banner" {...stylex.props(styles.banner)}>
+          First connection to this host — verify the fingerprint matches{" "}
+          <code>dev-mesh status</code> on that machine: <code>{hostKey.fingerprint}</code>
+        </p>
+      )}
       <p
         role="status"
         aria-live="polite"

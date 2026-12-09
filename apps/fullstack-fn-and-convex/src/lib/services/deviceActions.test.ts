@@ -241,8 +241,57 @@ describe("attachTerminal", () => {
     expect(pinned.error).toBeNull();
     const mismatch = await actions.attachTerminal(input);
     expect(mismatch.data).toBeNull();
-    expect(mismatch.error?.message).toMatch(/pinned/);
+    expect(mismatch.error?.message).toMatch(/Host key changed — re-pair or verify this device/);
     const match = await actions.attachTerminal({ ...input, runnerSignPublicKey: pinnedKey });
     expect(match.data!.expectedRunnerSignPublicKey).toBe(pinnedKey);
+    expect(match.data!.hostKey.firstUse).toBe(false);
+  });
+
+  describe("trust on first use", () => {
+    it("flags the first attach, shows a fingerprint, and pins only on commit", async () => {
+      const { plane } = setup();
+      const { actions, keyStore } = actionsFor(owner, plane);
+      const hostKey = (await generateSigningKeypair()).publicKey;
+      const first = await actions.attachTerminal({ ...input, runnerSignPublicKey: hostKey });
+      expect(first.data!.hostKey.firstUse).toBe(true);
+      expect(first.data!.hostKey.fingerprint).toMatch(/^[0-9a-f]{4}( [0-9a-f]{4}){3}$/);
+      // Nothing is remembered until the attach succeeded and the drawer commits.
+      expect(await keyStore.getHostKey(owner.workspaceId, "dev_host")).toBeNull();
+      await first.data!.hostKey.commit();
+      expect(await keyStore.getHostKey(owner.workspaceId, "dev_host")).toBe(hostKey);
+      // A host key is not a verified pairing pin.
+      expect(await keyStore.getPin("dev_host")).toBeNull();
+
+      const second = await actions.attachTerminal({ ...input, runnerSignPublicKey: hostKey });
+      expect(second.data!.hostKey.firstUse).toBe(false);
+      expect(second.data!.expectedRunnerSignPublicKey).toBe(hostKey);
+    });
+
+    it("treats a different key after the first attach as fatal and never updates the pin", async () => {
+      const { plane } = setup();
+      const { actions, keyStore } = actionsFor(owner, plane);
+      const hostKey = (await generateSigningKeypair()).publicKey;
+      const impostor = (await generateSigningKeypair()).publicKey;
+      const first = await actions.attachTerminal({ ...input, runnerSignPublicKey: hostKey });
+      await first.data!.hostKey.commit();
+
+      const changed = await actions.attachTerminal({ ...input, runnerSignPublicKey: impostor });
+      expect(changed.data).toBeNull();
+      expect(changed.error?.message).toMatch(/Host key changed — re-pair or verify this device/);
+      expect(await keyStore.getHostKey(owner.workspaceId, "dev_host")).toBe(hostKey);
+      // Even a direct write cannot replace the remembered key.
+      const overwrite = await keyStore.pinHostKey(owner.workspaceId, "dev_host", impostor, 1);
+      expect(overwrite.error).not.toBeNull();
+      expect(await keyStore.getHostKey(owner.workspaceId, "dev_host")).toBe(hostKey);
+    });
+
+    it("scopes the remembered key to the workspace", async () => {
+      const { plane } = setup();
+      const { actions, keyStore } = actionsFor(owner, plane);
+      const hostKey = (await generateSigningKeypair()).publicKey;
+      const first = await actions.attachTerminal({ ...input, runnerSignPublicKey: hostKey });
+      await first.data!.hostKey.commit();
+      expect(await keyStore.getHostKey("ws_other", "dev_host")).toBeNull();
+    });
   });
 });
