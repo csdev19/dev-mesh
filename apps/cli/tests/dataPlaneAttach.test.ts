@@ -1,7 +1,8 @@
-import { encodeRelayEnvelope, encodeResizePayload } from "@dev-mesh/application";
+import { createNonceCache, encodeRelayEnvelope, encodeResizePayload } from "@dev-mesh/application";
 import { describe, expect, it } from "vitest";
 import { DATA_PLANE_CLOSE } from "../src/dataPlane/attachHost";
 import {
+  BROWSER_ID,
   NOW,
   RUNNER_ID,
   SESSION,
@@ -259,6 +260,43 @@ describe("attach: the PTY bridge", () => {
     expect([...pong.payload]).toEqual([7, 7]);
   });
 
+  it("keeps the terminal alive across the browser's keepalive ping on the control stream", async () => {
+    const fx = await makeHost();
+    const { socket, client } = await connectRoute1(fx);
+    // Before `open`, on the control stream 0 (the browser sends it every 25 s).
+    await client.send({ type: "ping", streamId: 0, payload: new Uint8Array([1, 2, 3]) });
+    const early = await client.waitForFrame("ping");
+    expect(early.streamId).toBe(0);
+    expect([...early.payload]).toEqual([1, 2, 3]);
+
+    await client.open(80, 24);
+    await client.waitForFrame("open");
+    client.frames.length = 0;
+    await client.send({ type: "ping", streamId: 0, payload: new Uint8Array([9]) });
+    const pong = await client.waitForFrame("ping");
+    // The pong goes back on the stream the ping arrived on.
+    expect(pong.streamId).toBe(0);
+    expect([...pong.payload]).toEqual([9]);
+    // Pings on the PTY stream keep working and answer on stream 1.
+    client.frames.length = 0;
+    await client.send({ type: "ping", streamId: 1, payload: new Uint8Array([4]) });
+    expect((await client.waitForFrame("ping")).streamId).toBe(1);
+    expect(socket.closed).toBeNull();
+    expect(fx.ptys).toHaveLength(1);
+    expect(fx.ptys[0]?.kills).toBe(0);
+  });
+
+  it("accepts nothing but a ping on the control stream (4400)", async () => {
+    for (const type of ["data", "open", "resize", "close"] as const) {
+      const fx = await makeHost();
+      const { socket, client } = await connectRoute1(fx);
+      await client.send({ type, streamId: 0 });
+      await until(() => socket.closed !== null, `close for ${type}`);
+      expect(socket.closed?.code, type).toBe(CLOSE.protocol);
+      expect(fx.ptys).toHaveLength(0);
+    }
+  });
+
   it("detach kills only the attach process and frees the slot", async () => {
     const fx = await makeHost();
     const { socket, client } = await connectRoute1(fx);
@@ -340,5 +378,192 @@ describe("attach: the PTY bridge", () => {
     expect(room).toMatch(/^[A-Za-z0-9_-]{16,}$/);
     expect(await fx.host.roomId("dev-other")).not.toBe(room);
     expect(RUNNER_ID).toBeTruthy();
+  });
+});
+
+describe("attach: pending handshakes per remote", () => {
+  it("lets one remote hold only a few unauthenticated handshakes, not starve the others", async () => {
+    const fx = await makeHost({ maxPendingPerRemote: 3 });
+    const mine = [];
+    for (let i = 0; i < 3; i += 1) {
+      mine.push(await connectRoute1(fx, { handshake: false, remote: "100.7.7.7" }));
+    }
+    for (const c of mine) expect(c.socket.closed).toBeNull();
+    const over = await connectRoute1(fx, { handshake: false, remote: "100.7.7.7" });
+    expect(over.socket.closed?.code).toBe(CLOSE.rateLimited);
+    // Another remote is unaffected, and so is a legitimate attach from it.
+    const other = await connectRoute1(fx, { remote: "100.8.8.8" });
+    expect(other.client.channel).not.toBeNull();
+    expect(other.socket.closed).toBeNull();
+    // A finished handshake frees its place.
+    mine[0]?.handler.closed();
+    const again = await connectRoute1(fx, { handshake: false, remote: "100.7.7.7" });
+    expect(again.socket.closed).toBeNull();
+  });
+
+  it("frees the per-remote place once the handshake authenticated", async () => {
+    const fx = await makeHost({ maxPendingPerRemote: 1 });
+    const first = await connectRoute1(fx, { remote: "100.7.7.7" });
+    expect(first.client.channel).not.toBeNull();
+    const second = await connectRoute1(fx, { remote: "100.7.7.7" });
+    expect(second.client.channel).not.toBeNull();
+    expect(second.socket.closed).toBeNull();
+  });
+});
+
+describe("attach: per-device rate of authenticated attaches", () => {
+  function spyNonces() {
+    const inner = createNonceCache();
+    const adds: string[] = [];
+    return {
+      adds,
+      cache: {
+        has: inner.has,
+        add: (nonce: string, nowMs: number) => {
+          adds.push(nonce);
+          return inner.add(nonce, nowMs);
+        },
+      },
+    };
+  }
+
+  it("answers 4429 past the limit WITHOUT consuming a nonce, and recovers after the window", async () => {
+    const spy = spyNonces();
+    const fx = await makeHost({ nonces: spy.cache, attachRateLimit: 3, maxPendingPerRemote: 99 });
+    // Rejected-after-auth attaches (the session is not allowed) used to burn one nonce each.
+    for (let i = 0; i < 3; i += 1) {
+      const c = await connectRoute1(fx, {
+        session: "private",
+        ticketOptions: { sessionName: "private" },
+      });
+      await until(() => c.socket.closed !== null, "forbidden");
+      expect(c.socket.closed?.code).toBe(CLOSE.forbidden);
+    }
+    expect(spy.adds).toHaveLength(3);
+
+    const ticket = await mintTicket(fx.world);
+    const limited = await connectRoute1(fx, { ticket, handshake: false });
+    await limited.client.attempt();
+    await until(() => limited.socket.closed !== null, "limited");
+    expect(limited.socket.closed?.code).toBe(CLOSE.rateLimited);
+    expect(spy.adds).toHaveLength(3);
+    expect(fx.ptys).toHaveLength(0);
+    // 4429 is not an authentication failure: it does not count toward the per-address block.
+    expect(fx.host.isBlocked("100.64.0.9")).toBe(false);
+
+    // The limited ticket was never burned: it works once the window has passed.
+    fx.now += 61_000;
+    const fresh = await mintTicket(fx.world, { nowMs: fx.now });
+    const ok = await connectRoute1(fx, { ticket: fresh });
+    expect(ok.client.channel).not.toBeNull();
+    expect(ok.socket.closed).toBeNull();
+    expect(spy.adds).toHaveLength(4);
+  });
+
+  it("does not count attempts that fail before the ticket verified", async () => {
+    const spy = spyNonces();
+    const fx = await makeHost({ nonces: spy.cache, attachRateLimit: 2, maxPendingPerRemote: 99 });
+    for (let i = 0; i < 5; i += 1) {
+      const c = await connectRoute1(fx, {
+        remote: `100.5.5.${String(i)}`,
+        ticket: await mintTicket(fx.world, { sessionName: "dev-other" }),
+        handshake: false,
+      });
+      await c.client.attempt();
+      await until(() => c.socket.closed !== null, "close");
+      expect(c.socket.closed?.code).toBe(CLOSE.unauthorized);
+    }
+    expect(spy.adds).toHaveLength(0);
+    const good = await connectRoute1(fx);
+    expect(good.client.channel).not.toBeNull();
+  });
+});
+
+describe("attach: re-authorization of live connections", () => {
+  async function attached(overrides: Parameters<typeof makeHost>[0] = {}) {
+    const fx = await makeHost(overrides);
+    const conn = await connectRoute1(fx);
+    await conn.client.open(80, 24);
+    await conn.client.waitForFrame("open");
+    return { fx, ...conn };
+  }
+  const setOwners = (fx: Awaited<ReturnType<typeof makeHost>>, owners: readonly object[]) => {
+    (fx.world as { owners: readonly object[] }).owners = owners;
+  };
+
+  it("leaves a still-authorized connection alone", async () => {
+    const { fx, socket } = await attached();
+    fx.host.reauthorize();
+    await settle(5);
+    expect(socket.closed).toBeNull();
+    expect(fx.ptys[0]?.kills).toBe(0);
+  });
+
+  it("closes 4403 and kills the tmux client when the session leaves the allowlist", async () => {
+    const { fx, socket } = await attached();
+    fx.policy = openPolicy({ allowedSessions: ["other-*"] });
+    fx.host.reauthorize();
+    expect(socket.closed?.code).toBe(CLOSE.forbidden);
+    expect(fx.ptys[0]?.kills).toBe(1);
+    expect(fx.host.attachedClients).toBe(0);
+  });
+
+  it("closes 4403 when the data plane or allowPty is switched off", async () => {
+    for (const change of [{ enabled: false }, { allowPty: false }]) {
+      const { fx, socket } = await attached();
+      fx.policy = openPolicy(change);
+      fx.host.reauthorize();
+      expect(socket.closed?.code, JSON.stringify(change)).toBe(CLOSE.forbidden);
+      expect(fx.ptys[0]?.kills).toBe(1);
+    }
+  });
+
+  it("closes 4403 when the owner key is no longer pinned, or was rotated", async () => {
+    const removed = await attached();
+    setOwners(removed.fx, []);
+    removed.fx.host.reauthorize();
+    expect(removed.socket.closed?.code).toBe(CLOSE.forbidden);
+    expect(removed.fx.ptys[0]?.kills).toBe(1);
+
+    const rotated = await attached();
+    setOwners(rotated.fx, [
+      { deviceId: BROWSER_ID, signPublicKey: rotated.fx.world.stranger.publicKey, role: "owner" },
+    ]);
+    rotated.fx.host.reauthorize();
+    expect(rotated.socket.closed?.code).toBe(CLOSE.forbidden);
+
+    const demoted = await attached();
+    setOwners(demoted.fx, [
+      { deviceId: BROWSER_ID, signPublicKey: demoted.fx.world.browser.publicKey, role: "guest" },
+    ]);
+    demoted.fx.host.reauthorize();
+    expect(demoted.socket.closed?.code).toBe(CLOSE.forbidden);
+  });
+
+  it("also covers a connection that has not sent open yet", async () => {
+    const fx = await makeHost();
+    const { socket } = await connectRoute1(fx);
+    setOwners(fx, []);
+    fx.host.reauthorize();
+    expect(socket.closed?.code).toBe(CLOSE.forbidden);
+    expect(fx.host.attachedClients).toBe(0);
+  });
+
+  it("re-checks on its own timer, every reauthIntervalMs", async () => {
+    const { fx, socket } = await attached({ reauthIntervalMs: 10 });
+    await settle(5);
+    expect(socket.closed).toBeNull();
+    fx.policy = openPolicy({ enabled: false });
+    await until(() => socket.closed !== null, "timer re-check");
+    expect(socket.closed?.code).toBe(CLOSE.forbidden);
+    expect(fx.ptys[0]?.kills).toBe(1);
+  });
+
+  it("stops checking a connection that left", async () => {
+    const { fx, handler } = await attached();
+    handler.closed();
+    setOwners(fx, []);
+    expect(() => fx.host.reauthorize()).not.toThrow();
+    expect(fx.ptys[0]?.kills).toBe(1);
   });
 });

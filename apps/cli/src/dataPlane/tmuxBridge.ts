@@ -29,16 +29,33 @@ interface SocketData {
 const MAX_MESSAGE_BYTES = 64 * 1024;
 const FORWARDED_FOR = /^[0-9a-fA-F:.]{2,45}$/;
 
-/** `tailscale serve` connects from loopback and adds the real peer in `X-Forwarded-For`. */
-function remoteAddress(peer: string | undefined, forwarded: string | null): string {
-  const address = peer ?? "unknown";
-  const loopback = address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
-  if (loopback && forwarded !== null) {
-    const first = forwarded.split(",")[0]?.trim() ?? "";
-    if (FORWARDED_FOR.test(first)) return first;
-  }
-  return address;
+function isLoopback(address: string): boolean {
+  return address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
 }
+
+/**
+ * The key the per-address limits use for one connection.
+ *
+ * `tailscale serve` connects from loopback and APPENDS the real peer to
+ * `X-Forwarded-For`. A tailnet client can send the header itself, so only the
+ * LAST entry (the one the trusted hop added) counts; earlier entries are
+ * attacker-controlled and are ignored. A missing or malformed entry falls back
+ * to a key unique to this connection (`conn:<n>`), which can neither share a
+ * victim's bucket nor escape a limit it never had.
+ */
+export function remoteKey(
+  peer: string | undefined,
+  forwarded: string | null,
+  connectionId: number,
+): string {
+  const address = peer ?? "unknown";
+  if (!isLoopback(address)) return address;
+  const entries = (forwarded ?? "").split(",");
+  const last = entries[entries.length - 1]?.trim() ?? "";
+  return FORWARDED_FOR.test(last) ? last : `conn:${String(connectionId)}`;
+}
+
+let connectionCounter = 0;
 
 export function startBridgeServer(
   host: AttachHost,
@@ -56,9 +73,11 @@ export function startBridgeServer(
       if (url.pathname !== "/" && url.pathname !== BRIDGE_SERVE_PATH) {
         return new Response("Not found", { status: 404 });
       }
-      const remote = remoteAddress(
+      connectionCounter += 1;
+      const remote = remoteKey(
         srv.requestIP(request)?.address,
         request.headers.get("x-forwarded-for"),
+        connectionCounter,
       );
       const upgraded = srv.upgrade(request, {
         data: { session: url.searchParams.get("session"), remote, handler: null },

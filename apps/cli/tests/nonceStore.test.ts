@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -83,5 +83,46 @@ describe("persisted run nonces", () => {
     const reopened = await InflightStore.open(home, 0);
     expect(reopened.all().map((record) => record.runId)).toEqual(["run-1"]);
     expect(reopened.nonceCache().has("bad", 0)).toBe(false);
+  });
+});
+
+describe("persisted nonce cache writes", () => {
+  const stateFile = () => join(home, ".dev-mesh", RUNNER_STATE_FILE_NAME);
+
+  it("rewrites the file only when a nonce is added, never for a rejected attempt", async () => {
+    const store = await InflightStore.open(home, 0);
+    const cache = store.nonceCache({ maxEntries: 2 });
+    expect(cache.add("n1", 0)).toBe("added");
+    expect(cache.add("n2", 0)).toBe("added");
+    const written = readFileSync(stateFile(), "utf8");
+    const before = statSync(stateFile()).mtimeMs;
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    // Replays and a full cache fail closed without touching the disk.
+    for (let i = 0; i < 50; i += 1) {
+      expect(cache.add("n1", 1)).toBe("duplicate");
+      expect(cache.add(`flood-${String(i)}`, 1)).toBe("full");
+    }
+    expect(readFileSync(stateFile(), "utf8")).toBe(written);
+    expect(statSync(stateFile()).mtimeMs).toBe(before);
+  });
+
+  it("prunes expired entries eagerly, so they free their slot without a write", async () => {
+    const store = await InflightStore.open(home, 0);
+    const cache = store.nonceCache({ maxEntries: 2 });
+    cache.add("n1", 0);
+    cache.add("n2", 0);
+    expect(cache.add("n3", TTL - 1)).toBe("full");
+    // `has` alone drops the dead entries.
+    expect(cache.has("n1", TTL + 1)).toBe(false);
+    expect(cache.add("n3", TTL + 1)).toBe("added");
+    const persisted = JSON.parse(readFileSync(stateFile(), "utf8")) as { nonces: object };
+    expect(Object.keys(persisted.nonces)).toEqual(["n3"]);
+  });
+
+  it("leaves no temp file behind: the file is replaced atomically", async () => {
+    const store = await InflightStore.open(home, 0);
+    const cache = store.nonceCache();
+    for (let i = 0; i < 5; i += 1) cache.add(`n${String(i)}`, 0);
+    expect(readdirSync(join(home, ".dev-mesh"))).toEqual([RUNNER_STATE_FILE_NAME]);
   });
 });
