@@ -8,9 +8,12 @@
  * @module
  */
 
+import type * as actionRuns from "../actionRuns.js";
+import type * as actions from "../actions.js";
 import type * as categories from "../categories.js";
 import type * as devices from "../devices.js";
 import type * as inboxItems from "../inboxItems.js";
+import type * as lib_actionRules from "../lib/actionRules.js";
 import type * as lib_auth from "../lib/auth.js";
 import type * as lib_errors from "../lib/errors.js";
 import type * as lib_inboxRules from "../lib/inboxRules.js";
@@ -31,9 +34,12 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  actionRuns: typeof actionRuns;
+  actions: typeof actions;
   categories: typeof categories;
   devices: typeof devices;
   inboxItems: typeof inboxItems;
+  "lib/actionRules": typeof lib_actionRules;
   "lib/auth": typeof lib_auth;
   "lib/errors": typeof lib_errors;
   "lib/inboxRules": typeof lib_inboxRules;

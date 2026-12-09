@@ -12,6 +12,8 @@
   "dependencies": {
     "@convex-dev/presence": "0.4.1",
     "@convex-dev/rate-limiter": "0.4.3",
+    "@dev-mesh/application": "workspace:*",
+    "@dev-mesh/crypto": "workspace:*",
     "@dev-mesh/domain": "workspace:*",
     "convex": "catalog:"
   },

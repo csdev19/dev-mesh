@@ -16,5 +16,9 @@ export const rateLimiter = new RateLimiter(components.rateLimiter, {
   workspaceCreate: { kind: "token bucket", rate: 30, period: HOUR, capacity: 10 },
   // Per authenticated device (key = device id): abuse bounds, not quotas.
   inboxSend: { kind: "token bucket", rate: 30, period: MINUTE, capacity: 30 },
+  // Remote actions: triggers are owner taps (a burst of 10 then 10/min); catalog
+  // writes are host syncs and owner edits.
+  actionTrigger: { kind: "token bucket", rate: 10, period: MINUTE, capacity: 10 },
+  actionEdit: { kind: "token bucket", rate: 30, period: MINUTE, capacity: 30 },
   presenceHeartbeat: { kind: "token bucket", rate: 60, period: MINUTE, capacity: 60 },
 });
