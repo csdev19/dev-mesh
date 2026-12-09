@@ -179,7 +179,15 @@ export const policyOf = (
   policy: Partial<Extract<PolicyState, { status: "loaded" }>["policy"]> = {},
 ): PolicyState => ({
   status: "loaded",
-  policy: { readOnly: false, revealInboxSecrets: false, ...policy },
+  policy: {
+    readOnly: false,
+    revealInboxSecrets: false,
+    allowInboxSend: true,
+    allowRunAction: true,
+    allowedSlugs: ["run-tests", "deploy"],
+    allowedDevices: ["goodspeed"],
+    ...policy,
+  },
 });
 
 export interface Connected {
@@ -236,6 +244,17 @@ export async function connect(
       return { isError: result.isError === true, text, json };
     },
   };
+}
+
+/** Runs the two-step `mesh_inbox_send` flow: preview, then the exact token. */
+export async function sendConfirmed(
+  connected: Connected,
+  args: Record<string, unknown>,
+): Promise<ToolOutcome> {
+  const preview = await connected.call("mesh_inbox_send", args);
+  const token = preview.json?.confirmationToken as string | undefined;
+  if (token === undefined) return preview;
+  return connected.call("mesh_inbox_send", { ...args, confirmationToken: token });
 }
 
 /** True when `text` holds a C0/C1 control (other than tab and newline) or a bidi override. */

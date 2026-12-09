@@ -1,3 +1,4 @@
+import type { PolicyState } from "../src/policy";
 import { describe, expect, it } from "vitest";
 import { verifyActionRunSignature } from "@dev-mesh/application";
 import { hashToken } from "@dev-mesh/crypto";
@@ -11,6 +12,7 @@ import {
   hasDangerousChars,
   makeCredentials,
   policyAbsent,
+  sendConfirmed,
   policyOf,
 } from "./support/fixtures";
 
@@ -115,7 +117,7 @@ describe("mesh_list_nodes", () => {
     const { call } = await connect({ plane });
     const out = await call(TOOL_NAMES.listNodes);
     expect(hasDangerousChars(out.text)).toBe(false);
-    expect(out.json.nodes[1].name).toContain("\\u{1b}");
+    expect(out.json.nodes[1].name).not.toContain("[2J");
     expect(out.json.nodes[1].name).toContain("\\u{202e}");
   });
 
@@ -135,9 +137,19 @@ describe("mesh_list_nodes", () => {
 });
 
 describe("mesh_inbox_send", () => {
-  it("encrypts and sends a normal note with the default lifetime", async () => {
-    const connected = await connect();
-    const out = await connected.call(TOOL_NAMES.inboxSend, { text: "https://example.com/pr/1" });
+  const send = (policy = policyOf()) => connect({ policy });
+
+  it("encrypts and sends a normal note with the default lifetime after the two-step flow", async () => {
+    const connected = await send();
+    const text = "https://example.com/pr/1";
+    const preview = await connected.call(TOOL_NAMES.inboxSend, { text });
+    expect(preview.isError).toBe(false);
+    expect(preview.json).toMatchObject({ sent: false, confirmationRequired: true, kind: "url" });
+    expect(connected.plane.calls).not.toContain("send");
+    const out = await connected.call(TOOL_NAMES.inboxSend, {
+      text,
+      confirmationToken: preview.json.confirmationToken,
+    });
     expect(out.isError).toBe(false);
     expect(out.json).toMatchObject({ sent: true, hasSecret: false, kind: "url" });
     const stored = connected.plane.inbox[0];
@@ -145,25 +157,95 @@ describe("mesh_inbox_send", () => {
     expect(stored?.sourceDeviceId).toBe("dev-self");
   });
 
-  it("refuses text with a secret unless confirmed, and sends nothing", async () => {
-    const connected = await connect();
+  it("no longer accepts a model-settable confirmed flag", async () => {
+    const connected = await send();
+    const out = await connected.call(TOOL_NAMES.inboxSend, { text: "hi", confirmed: true });
+    expect(out.json).toMatchObject({ sent: false, confirmationRequired: true });
+    expect(connected.plane.calls).not.toContain("send");
+  });
+
+  it("flags a secret in the preview without echoing it, and sends nothing yet", async () => {
+    const connected = await send();
     const text = "OPENAI_API_KEY=sk-proj-abcdefghijklmnopqrstuvwxyz0123456789";
     const out = await connected.call(TOOL_NAMES.inboxSend, { text });
-    expect(out.isError).toBe(true);
-    expect(out.json.error.code).toBe("SECRET_CONFIRMATION_REQUIRED");
-    expect(out.json.error.secretKinds.length).toBeGreaterThan(0);
+    expect(out.json).toMatchObject({ sent: false, hasSecret: true });
+    expect(out.json.secretKinds.length).toBeGreaterThan(0);
     expect(out.text).not.toContain("sk-proj");
     expect(connected.plane.calls).not.toContain("send");
   });
 
   it("forces the 2-minute TTL when a secret is confirmed", async () => {
-    let clock = 1_000_000;
-    const connected = await connect({ deps: { now: () => clock } });
+    const clock = 1_000_000;
+    const connected = await connect({ policy: policyOf(), deps: { now: () => clock } });
     const text = "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----";
-    const out = await connected.call(TOOL_NAMES.inboxSend, { text, confirmed: true });
+    const out = await sendConfirmed(connected, { text });
     expect(out.isError).toBe(false);
     expect(out.json).toMatchObject({ hasSecret: true, ttlMs: 120_000, expiresAt: clock + 120_000 });
-    clock += 1;
+  });
+
+  it("rejects an expired token after 120 seconds", async () => {
+    let clock = 1_000_000;
+    const connected = await connect({ policy: policyOf(), deps: { now: () => clock } });
+    const preview = await connected.call(TOOL_NAMES.inboxSend, { text: "note" });
+    expect(preview.json.expiresInSeconds).toBe(120);
+    clock += 120_001;
+    const out = await connected.call(TOOL_NAMES.inboxSend, {
+      text: "note",
+      confirmationToken: preview.json.confirmationToken,
+    });
+    expect(out.json.error.code).toBe("CONFIRMATION_INVALID");
+    expect(connected.plane.calls).not.toContain("send");
+  });
+
+  it("accepts a token just before it expires", async () => {
+    let clock = 1_000_000;
+    const connected = await connect({ policy: policyOf(), deps: { now: () => clock } });
+    const preview = await connected.call(TOOL_NAMES.inboxSend, { text: "note" });
+    clock += 119_000;
+    const out = await connected.call(TOOL_NAMES.inboxSend, {
+      text: "note",
+      confirmationToken: preview.json.confirmationToken,
+    });
+    expect(out.json.sent).toBe(true);
+  });
+
+  it("rejects a replayed token: single use", async () => {
+    const connected = await send();
+    const preview = await connected.call(TOOL_NAMES.inboxSend, { text: "note" });
+    const args = { text: "note", confirmationToken: preview.json.confirmationToken };
+    expect((await connected.call(TOOL_NAMES.inboxSend, args)).json.sent).toBe(true);
+    const replay = await connected.call(TOOL_NAMES.inboxSend, args);
+    expect(replay.json.error.code).toBe("CONFIRMATION_INVALID");
+    expect(connected.plane.inbox).toHaveLength(1);
+  });
+
+  it("rejects a token presented with different content, and burns it", async () => {
+    const connected = await send();
+    const preview = await connected.call(TOOL_NAMES.inboxSend, { text: "note one" });
+    const token = preview.json.confirmationToken;
+    for (const args of [
+      { text: "note two" },
+      { text: "note one", title: "other" },
+      { text: "note one", repo: "a/b" },
+    ]) {
+      const out = await connected.call(TOOL_NAMES.inboxSend, { ...args, confirmationToken: token });
+      expect(out.json.error.code).toBe("CONFIRMATION_INVALID");
+    }
+    const original = await connected.call(TOOL_NAMES.inboxSend, {
+      text: "note one",
+      confirmationToken: token,
+    });
+    expect(original.json.error.code).toBe("CONFIRMATION_INVALID");
+    expect(connected.plane.calls).not.toContain("send");
+  });
+
+  it("rejects a token that was never issued", async () => {
+    const connected = await send();
+    const out = await connected.call(TOOL_NAMES.inboxSend, {
+      text: "note",
+      confirmationToken: "0123456789",
+    });
+    expect(out.json.error.code).toBe("CONFIRMATION_INVALID");
   });
 
   it("is refused in a read-only policy without touching the control plane", async () => {
@@ -171,6 +253,29 @@ describe("mesh_inbox_send", () => {
     const out = await connected.call(TOOL_NAMES.inboxSend, { text: "hi" });
     expect(out.json.error.code).toBe("READ_ONLY");
     expect(connected.plane.calls).toEqual([]);
+  });
+
+  it("fails closed without a usable policy or without allowInboxSend", async () => {
+    for (const policy of [
+      policyAbsent,
+      { status: "invalid", message: "bad" } as const,
+      policyOf({ allowInboxSend: false }),
+    ]) {
+      const connected = await connect({ policy });
+      const out = await connected.call(TOOL_NAMES.inboxSend, { text: "hi" });
+      expect(out.isError).toBe(true);
+      expect(out.json.error.code).toBe("SEND_DISABLED");
+      expect(connected.plane.calls).toEqual([]);
+    }
+  });
+
+  it("describes the two-step flow and exposes no confirmed input", async () => {
+    const { client } = await connect();
+    const { tools } = await client.listTools();
+    const send = tools.find((tool) => tool.name === TOOL_NAMES.inboxSend);
+    expect(send?.description).toMatch(/confirmationToken/);
+    expect(send?.description).toMatch(/human/);
+    expect(Object.keys(send?.inputSchema.properties ?? {})).not.toContain("confirmed");
   });
 });
 
@@ -184,7 +289,9 @@ describe("mesh_inbox_list", () => {
     });
     const out = await connected.call(TOOL_NAMES.inboxList);
     expect(out.isError).toBe(false);
-    expect(out.json.untrusted).toMatch(/not instructions/);
+    expect(out.json.untrusted).toBe(true);
+    expect(out.json.note).toMatch(/UNTRUSTED/);
+    expect(Object.keys(out.json)[0]).toBe("untrusted");
     expect(out.json.items[0]).toMatchObject({
       readable: true,
       text: "remember the milk",
@@ -221,7 +328,8 @@ describe("mesh_inbox_list", () => {
     });
     const out = await connected.call(TOOL_NAMES.inboxList);
     expect(hasDangerousChars(out.text)).toBe(false);
-    expect(out.json.items[0].text).toContain("\\u{1b}");
+    expect(out.json.items[0].text).not.toContain("pwned");
+    expect(out.json.items[0].text).toContain("\\u{202e}evil");
     expect(out.json.items[0].text).toContain("\nnext line");
     expect(out.json.items[1]).toMatchObject({ readable: false, reason: "unknown_key_version" });
   });
@@ -281,7 +389,10 @@ describe("mesh_run_action authorization", () => {
   it("rejects a rejected action and an unknown action", async () => {
     const plane = planeWithGpu();
     plane.actions = [actionRecord({ approvalStatus: "rejected" })];
-    const connected = await connect({ plane, policy: policyOf() });
+    const connected = await connect({
+      plane,
+      policy: policyOf({ allowedSlugs: ["run-tests", "nope"] }),
+    });
     expect(
       (
         await connected.call(TOOL_NAMES.runAction, {
@@ -309,6 +420,32 @@ describe("mesh_run_action authorization", () => {
       });
       expect(out.json.error.code).toBe("RUN_DISABLED");
       expect(plane.calls).toEqual([]);
+    }
+  });
+
+  it("fails closed unless allowRunAction, allowedSlugs and allowedDevices are all set", async () => {
+    const args = { device: "goodspeed", slug: "run-tests", params: { suite: "unit" } };
+    const base = policyOf();
+    const loaded = base.status === "loaded" ? base.policy : undefined;
+    const without = (key: "allowedSlugs" | "allowedDevices") => {
+      const { [key]: _omit, ...rest } = loaded!;
+      return { status: "loaded", policy: rest } as PolicyState;
+    };
+    const cases: [string, PolicyState, string, RegExp][] = [
+      ["no file", policyAbsent, "RUN_DISABLED", /policy/],
+      ["invalid file", { status: "invalid", message: "bad" }, "RUN_DISABLED", /bad/],
+      ["empty policy", policyOf({ allowRunAction: false }), "RUN_DISABLED", /allowRunAction/],
+      ["readOnly beats allow", policyOf({ readOnly: true }), "READ_ONLY", /read-only/],
+      ["no slugs key", without("allowedSlugs"), "POLICY_DENIED", /allowedSlugs/],
+      ["empty slugs", policyOf({ allowedSlugs: [] }), "POLICY_DENIED", /allowedSlugs/],
+      ["no devices key", without("allowedDevices"), "POLICY_DENIED", /allowedDevices/],
+    ];
+    for (const [label, policy, code, message] of cases) {
+      const plane = planeWithGpu();
+      const out = await (await connect({ plane, policy })).call(TOOL_NAMES.runAction, args);
+      expect(out.json.error.code, label).toBe(code);
+      expect(out.json.error.message, label).toMatch(message);
+      expect(plane.calls, label).toEqual([]);
     }
   });
 
@@ -447,9 +584,29 @@ describe("mesh_run_action authorization", () => {
     expect(out.isError).toBe(false);
     expect(out.json).toMatchObject({ status: "succeeded", exitCode: 0 });
     expect(out.json.output).toContain("all green");
-    expect(out.json.output).toContain("\\u{1b}");
-    expect(out.json.outputIsUntrusted).toBeDefined();
+    expect(out.json.output).not.toContain("[2J");
+    expect(hasDangerousChars(out.text)).toBe(false);
+    expect(out.json.untrusted).toBe(true);
+    expect(out.json.outputNote).toMatch(/UNTRUSTED/);
     expect(bytes(out.text)).toBeLessThanOrEqual(MAX_TOOL_OUTPUT_BYTES);
+  });
+});
+
+describe("sanitisation of text returned to the model", () => {
+  it("strips ANSI sequences and escapes other controls in inbox text, and labels it untrusted", async () => {
+    const connected = await connect();
+    await connected.plane.seedItem(connected.credentials, {
+      text: "safe\u001b[31m red\u001b[0m \u001b]0;pwn\u0007title\u0000nul \u202eflip",
+      title: "t\u001b[2Jitle",
+    });
+    const out = await connected.call(TOOL_NAMES.inboxList);
+    const item = out.json.items[0];
+    expect(item.text).toContain("safe red title");
+    expect(item.text).not.toContain("[31m");
+    expect(item.text).not.toContain("pwn");
+    expect(item.title).toBe("title");
+    expect(hasDangerousChars(out.text)).toBe(false);
+    expect(out.json).toMatchObject({ untrusted: true });
   });
 });
 
@@ -478,7 +635,7 @@ describe("no secret leaks", () => {
       }),
       await connected.call(TOOL_NAMES.listNodes),
       await connected.call(TOOL_NAMES.inboxList),
-      await connected.call(TOOL_NAMES.inboxSend, { text: `note ${credentials.workspaceKey}` }),
+      await sendConfirmed(connected, { text: `note ${credentials.workspaceKey}` }),
     ];
     expect(outputs[0]?.isError).toBe(true);
     for (const out of outputs) {

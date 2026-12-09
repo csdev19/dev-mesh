@@ -37,14 +37,13 @@ async function main(): Promise<number> {
   });
   await server.connect(new StdioServerTransport());
   const policy = loadPolicy(home);
+  const enabled = (flag: "allowInboxSend" | "allowRunAction"): string =>
+    !readOnly && policy.status === "loaded" && !policy.policy.readOnly && policy.policy[flag]
+      ? "enabled by the user's policy"
+      : "disabled";
   log(
-    `ready as "${credentials.role}" device${readOnly ? " (read-only)" : ""}; mesh_run_action is ${
-      credentials.role === "owner" &&
-      !readOnly &&
-      policy.status === "loaded" &&
-      !policy.policy.readOnly
-        ? "enabled by the user's policy"
-        : "disabled"
+    `ready as "${credentials.role}" device${readOnly ? " (read-only)" : ""}; mesh_inbox_send is ${enabled("allowInboxSend")}; mesh_run_action is ${
+      credentials.role === "owner" ? enabled("allowRunAction") : "disabled"
     }.`,
   );
   return new Promise<number>((resolve) => {

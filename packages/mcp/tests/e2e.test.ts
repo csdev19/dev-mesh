@@ -18,7 +18,7 @@ import { McpControlPlane } from "../src/controlPlane";
 import type { ConvexLike } from "../src/convexLike";
 import { TOOL_NAMES } from "../src/server";
 import schema from "../../convex-api/convex/schema";
-import { connect, policyOf } from "./support/fixtures";
+import { connect, policyOf, sendConfirmed } from "./support/fixtures";
 
 const modules = import.meta.glob("../../convex-api/convex/**/*.ts");
 
@@ -236,9 +236,10 @@ describe("mesh tools against the real Convex functions", () => {
   it("round-trips an inbox item through Convex, encrypted at rest", async () => {
     const connected = await connect({
       credentials,
+      policy: policyOf(),
       deps: { plane: new McpControlPlane(clientOf(t)) },
     });
-    const sent = await connected.call(TOOL_NAMES.inboxSend, { text: "hello from an agent" });
+    const sent = await sendConfirmed(connected, { text: "hello from an agent" });
     expect(sent.isError).toBe(false);
     const listed = await connected.call(TOOL_NAMES.inboxList);
     expect(listed.json.items[0]).toMatchObject({ readable: true, text: "hello from an agent" });

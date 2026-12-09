@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { credentialsPath, loadCredentials, policyPath, resolveHome } from "../src/credentials";
-import { loadPolicy, runDisabledReason } from "../src/policy";
+import { loadPolicy, runDisabledReason, sendDisabledReason } from "../src/policy";
 import { makeCredentials } from "./support/fixtures";
 
 let home: string;
@@ -59,20 +59,42 @@ describe("loadCredentials", () => {
 });
 
 describe("loadPolicy (fail closed)", () => {
-  it("is absent when there is no file, and then running is disabled", () => {
+  it("is absent when there is no file, and then sending and running are disabled", () => {
     const state = loadPolicy(home);
     expect(state.status).toBe("absent");
+    expect(sendDisabledReason(state)).toMatch(/disabled/);
     expect(runDisabledReason(state)).toMatch(/disabled/);
   });
 
-  it("loads an explicit policy and enables running", () => {
+  it("loads an explicit policy", () => {
     write(policyPath(home), JSON.stringify({ allowedSlugs: ["a"], allowedDevices: ["b"] }), 0o600);
     const state = loadPolicy(home);
     expect(state).toMatchObject({
       status: "loaded",
-      policy: { allowedSlugs: ["a"], allowedDevices: ["b"], readOnly: false },
+      policy: {
+        allowedSlugs: ["a"],
+        allowedDevices: ["b"],
+        readOnly: false,
+        allowInboxSend: false,
+        allowRunAction: false,
+      },
     });
-    expect(runDisabledReason(state)).toBeNull();
+    // Allowlists alone enable nothing: the allow flags default to false.
+    expect(runDisabledReason(state)).toMatch(/allowRunAction/);
+    expect(sendDisabledReason(state)).toMatch(/allowInboxSend/);
+  });
+
+  it("enables each write tool only by its own flag, and readOnly overrides both", () => {
+    write(policyPath(home), JSON.stringify({ allowRunAction: true }), 0o600);
+    expect(runDisabledReason(loadPolicy(home))).toBeNull();
+    expect(sendDisabledReason(loadPolicy(home))).not.toBeNull();
+    write(
+      policyPath(home),
+      JSON.stringify({ allowRunAction: true, allowInboxSend: true, readOnly: true }),
+      0o600,
+    );
+    expect(runDisabledReason(loadPolicy(home))).toMatch(/read-only/);
+    expect(sendDisabledReason(loadPolicy(home))).toMatch(/read-only/);
   });
 
   it("disables running when the policy says readOnly", () => {
