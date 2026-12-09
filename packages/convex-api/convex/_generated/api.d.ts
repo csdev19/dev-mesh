@@ -14,6 +14,7 @@ import type * as devices from "../devices.js";
 import type * as inboxItems from "../inboxItems.js";
 import type * as lib_actionRules from "../lib/actionRules.js";
 import type * as lib_auth from "../lib/auth.js";
+import type * as lib_dataPlaneRules from "../lib/dataPlaneRules.js";
 import type * as lib_errors from "../lib/errors.js";
 import type * as lib_inboxRules from "../lib/inboxRules.js";
 import type * as lib_pairingRules from "../lib/pairingRules.js";
@@ -23,6 +24,8 @@ import type * as lib_validation from "../lib/validation.js";
 import type * as lib_views from "../lib/views.js";
 import type * as pairingSessions from "../pairingSessions.js";
 import type * as presence from "../presence.js";
+import type * as previews from "../previews.js";
+import type * as sessions from "../sessions.js";
 import type * as workspaces from "../workspaces.js";
 
 import type {
@@ -38,6 +41,7 @@ declare const fullApi: ApiFromModules<{
   inboxItems: typeof inboxItems;
   "lib/actionRules": typeof lib_actionRules;
   "lib/auth": typeof lib_auth;
+  "lib/dataPlaneRules": typeof lib_dataPlaneRules;
   "lib/errors": typeof lib_errors;
   "lib/inboxRules": typeof lib_inboxRules;
   "lib/pairingRules": typeof lib_pairingRules;
@@ -47,6 +51,8 @@ declare const fullApi: ApiFromModules<{
   "lib/views": typeof lib_views;
   pairingSessions: typeof pairingSessions;
   presence: typeof presence;
+  previews: typeof previews;
+  sessions: typeof sessions;
   workspaces: typeof workspaces;
 }>;
 

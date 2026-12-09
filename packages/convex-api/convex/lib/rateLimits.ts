@@ -20,5 +20,7 @@ export const rateLimiter = new RateLimiter(components.rateLimiter, {
   // writes are host syncs and owner edits.
   actionTrigger: { kind: "token bucket", rate: 10, period: MINUTE, capacity: 10 },
   actionEdit: { kind: "token bucket", rate: 30, period: MINUTE, capacity: 30 },
+  // Directory pushes (sessions/previews) per device: a daemon snapshot every ~30 s plus bursts.
+  directoryUpsert: { kind: "token bucket", rate: 30, period: MINUTE, capacity: 60 },
   presenceHeartbeat: { kind: "token bucket", rate: 60, period: MINUTE, capacity: 60 },
 });
