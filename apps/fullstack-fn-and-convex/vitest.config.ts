@@ -22,9 +22,15 @@ export default defineConfig({
     }) as never,
   ],
   resolve: {
-    alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
+    alias: {
+      "@": fileURLToPath(new URL("./src", import.meta.url)),
+      // The package's `development` export points at its own source, which uses its own
+      // `@/` alias; tests render the built bundle instead (build the workspace first).
+      "@dev-mesh/web-ui": fileURLToPath(
+        new URL("../../packages/web-ui/dist/index.es.js", import.meta.url),
+      ),
+    },
     // One React for the app, web-ui and base-ui, or hooks throw "Invalid hook call".
-    conditions: ["development"],
     dedupe: ["react", "react-dom", "@base-ui/react"],
   },
   test: {
