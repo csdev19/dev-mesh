@@ -82,3 +82,44 @@ export type {
   ReportTelemetryInput,
   TelemetrySample,
 } from "./telemetryThrottle";
+export { computeActionVersionHash, resolveActionArgv } from "./actionArgv";
+export type { ResolvedActionCommand } from "./actionArgv";
+export {
+  ACTION_PROPOSAL_PURPOSE,
+  ACTION_RUN_PURPOSE,
+  DEFAULT_NONCE_CACHE_ENTRIES,
+  DEFAULT_NONCE_CACHE_TTL_MS,
+  actionRunSigningBody,
+  createNonceCache,
+  createSignedActionRun,
+  signActionProposal,
+  signActionRunRequest,
+  triggerActionRun,
+  verifyActionProposal,
+  verifyActionRunOnRunner,
+  verifyActionRunSignature,
+} from "./actionAuth";
+export type {
+  ActionProposalDecision,
+  ActionProposalPayload,
+  ActionProposalPendingReason,
+  ActionRunPayload,
+  ActionRunSigningBody,
+  ActionSignerKey,
+  CreateSignedActionRunInput,
+  LocalApprovedAction,
+  NonceCache,
+  NonceCacheOptions,
+  TriggerActionRunDeps,
+  TriggerActionRunInput,
+  VerifyActionProposalInput,
+  VerifyActionRunInput,
+  VerifyActionRunResult,
+} from "./actionAuth";
+export {
+  actionRunOutputAad,
+  openActionRunOutput,
+  sealActionRunOutput,
+  tailUtf8,
+} from "./actionOutput";
+export type { SealActionRunOutputInput, SealedActionRunOutput } from "./actionOutput";
