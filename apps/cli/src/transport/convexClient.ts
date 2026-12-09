@@ -1,4 +1,4 @@
-import { ConvexHttpClient } from "convex/browser";
+import { ConvexClient, ConvexHttpClient } from "convex/browser";
 import type { FunctionReference } from "convex/server";
 import { ConvexUrlSchema, isAllowedConvexUrl } from "@dev-mesh/domain/schemas";
 
@@ -19,6 +19,18 @@ export const DEFAULT_CONVEX_URL: string | null = null;
 export interface ConvexLike {
   query(ref: FunctionReference<"query">, args: Record<string, unknown>): Promise<unknown>;
   mutation(ref: FunctionReference<"mutation">, args: Record<string, unknown>): Promise<unknown>;
+  /**
+   * Live subscription over a WebSocket. Absent on the HTTP client and on the test backend,
+   * where callers fall back to polling `query`.
+   */
+  onUpdate?(
+    ref: FunctionReference<"query">,
+    args: Record<string, unknown>,
+    callback: (value: unknown) => void,
+    onError?: (error: Error) => void,
+  ): () => void;
+  /** Releases the connection; only live clients hold one. */
+  close?(): Promise<void>;
 }
 
 export type ConvexConnector = (url: string) => ConvexLike;
@@ -37,6 +49,25 @@ export const connectConvexHttp: ConvexConnector = (url) => {
   return {
     query: (ref, args) => client.query(ref, args),
     mutation: (ref, args) => client.mutation(ref, args),
+  };
+};
+
+/**
+ * WebSocket client for the long-running daemon: reactive queries instead of polling.
+ * Subject to the same URL policy as {@link connectConvexHttp}.
+ */
+export const connectConvexLive: ConvexConnector = (url) => {
+  if (!isAllowedConvexUrl(url)) {
+    throw new Error(
+      `Refusing to connect to "${url}": the Convex URL must be https (http only for localhost or 127.0.0.1).`,
+    );
+  }
+  const client = new ConvexClient(url, { logger: false });
+  return {
+    query: (ref, args) => client.query(ref, args),
+    mutation: (ref, args) => client.mutation(ref, args),
+    onUpdate: (ref, args, callback, onError) => client.onUpdate(ref, args, callback, onError),
+    close: () => client.close(),
   };
 };
 

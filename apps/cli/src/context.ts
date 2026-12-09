@@ -11,6 +11,30 @@ export interface CliIo {
   prompt(question: string): Promise<string>;
 }
 
+/** Timings of `dev-mesh up`; tests shorten them. */
+export interface DaemonTuning {
+  /** Poll period of the run queue on a client without a live subscription. */
+  readonly queuePollMs: number;
+  /** Revocation listener: how often the device list is re-read. */
+  readonly deviceRefreshMs: number;
+  /** How often the control plane's copy of this host's actions is examined. */
+  readonly actionSyncMs: number;
+  /** How often completions the network swallowed are retried. */
+  readonly flushMs: number;
+  readonly killGraceMs: number;
+  readonly heartbeatIntervalMs?: number | undefined;
+  readonly telemetryBaseTickMs?: number | undefined;
+  readonly firstTelemetryDelayMs?: number | undefined;
+}
+
+export const DEFAULT_DAEMON_TUNING: DaemonTuning = {
+  queuePollMs: 2_000,
+  deviceRefreshMs: 15_000,
+  actionSyncMs: 30_000,
+  flushMs: 10_000,
+  killGraceMs: 5_000,
+};
+
 /** Everything a command needs from the outside world; tests substitute all of it. */
 export interface CliContext {
   readonly env: Readonly<Record<string, string | undefined>>;
@@ -18,6 +42,11 @@ export interface CliContext {
   readonly home: string;
   readonly io: CliIo;
   readonly connect: ConvexConnector;
+  /** WebSocket client for the daemon; falls back to `connect` (polling) when absent. */
+  readonly connectLive?: ConvexConnector | undefined;
+  /** Stops `dev-mesh up`. Absent in the real CLI, where SIGINT and SIGTERM do. */
+  readonly shutdown?: AbortSignal | undefined;
+  readonly daemonTuning?: Partial<DaemonTuning> | undefined;
   readonly sleep: (ms: number) => Promise<void>;
   /** Polling interval of `pair` and `join`. */
   readonly pollIntervalMs: number;

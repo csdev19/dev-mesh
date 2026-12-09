@@ -2,6 +2,8 @@ export interface ParsedArgs {
   readonly command: string | undefined;
   readonly positionals: readonly string[];
   readonly flags: ReadonlyMap<string, string | true>;
+  /** Every value of a repeatable flag (`--param a=1 --param b=2`), in order. */
+  readonly lists: ReadonlyMap<string, readonly string[]>;
 }
 
 export type ArgsResult =
@@ -17,6 +19,32 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "tag",
   "ttl",
   "limit",
+  "exe",
+  "cwd",
+  "timeout",
+  "label",
+  "description",
+  "json",
+  "trust-owners",
+  "max-runs",
+  // Repeatable:
+  "arg",
+  "var",
+  "optional",
+  "default",
+  "param",
+  "allow-cwd",
+  "deny-cwd",
+]);
+/** Value flags that may appear more than once; see {@link ParsedArgs.lists}. */
+const REPEATABLE_FLAGS: ReadonlySet<string> = new Set([
+  "arg",
+  "var",
+  "optional",
+  "default",
+  "param",
+  "allow-cwd",
+  "deny-cwd",
 ]);
 const SWITCH_FLAGS: ReadonlySet<string> = new Set([
   "qr",
@@ -26,6 +54,7 @@ const SWITCH_FLAGS: ReadonlySet<string> = new Set([
   "help",
   "h",
   "stdout",
+  "wait",
 ]);
 
 /**
@@ -35,6 +64,7 @@ const SWITCH_FLAGS: ReadonlySet<string> = new Set([
 export function parseArgs(argv: readonly string[]): ArgsResult {
   const positionals: string[] = [];
   const flags = new Map<string, string | true>();
+  const lists = new Map<string, string[]>();
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index] as string;
     if (token === "-h") {
@@ -53,6 +83,7 @@ export function parseArgs(argv: readonly string[]): ArgsResult {
       }
       if (inline === undefined) index += 1;
       flags.set(rawName, value);
+      if (REPEATABLE_FLAGS.has(rawName)) lists.set(rawName, [...(lists.get(rawName) ?? []), value]);
     } else if (SWITCH_FLAGS.has(rawName) && inline === undefined) {
       flags.set(rawName, true);
     } else {
@@ -60,7 +91,7 @@ export function parseArgs(argv: readonly string[]): ArgsResult {
     }
   }
   const [command, ...rest] = positionals;
-  return { data: { command, positionals: rest, flags }, error: null };
+  return { data: { command, positionals: rest, flags, lists }, error: null };
 }
 
 export function stringFlag(args: ParsedArgs, name: string): string | undefined {
@@ -70,4 +101,8 @@ export function stringFlag(args: ParsedArgs, name: string): string | undefined {
 
 export function hasFlag(args: ParsedArgs, name: string): boolean {
   return args.flags.has(name);
+}
+
+export function listFlag(args: ParsedArgs, name: string): readonly string[] {
+  return args.lists.get(name) ?? [];
 }

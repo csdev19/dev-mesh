@@ -77,3 +77,16 @@ export function deviceProfile(ctx: CliContext, args: ParsedArgs) {
 }
 
 export { hasFlag, stringFlag };
+
+/**
+ * Output of a remote process is untrusted text. Control characters, and with
+ * them terminal escape sequences, are replaced before it reaches a terminal.
+ */
+export function sanitizeForTerminal(text: string): string {
+  return (
+    text
+      .replaceAll("\r\n", "\n")
+      // eslint-disable-next-line no-control-regex
+      .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "?")
+  );
+}
