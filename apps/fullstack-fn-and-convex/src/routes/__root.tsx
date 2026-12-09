@@ -35,8 +35,15 @@ export const Route = createRootRouteWithContext<RouterAppContext>()({
       {
         title: "Fullstack FN + Convex",
       },
+      {
+        name: "theme-color",
+        content: "#6C2BFF",
+      },
     ],
     links: [
+      { rel: "manifest", href: "/manifest.webmanifest" },
+      { rel: "icon", href: "/icon.svg", type: "image/svg+xml" },
+      { rel: "apple-touch-icon", href: "/icon-192.png" },
       {
         rel: "stylesheet",
         href: appCss,
