@@ -14,16 +14,16 @@
     "src"
   ],
   "type": "module",
-  "main": "./dist/todos.mjs",
-  "module": "./dist/todos.mjs",
-  "types": "./dist/todos.d.mts",
+  "main": "./dist/index.mjs",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.mts",
   "exports": {
-    ".": "./src/todos/index.ts",
+    ".": "./src/index.ts",
     "./package.json": "./package.json"
   },
   "publishConfig": {
     "exports": {
-      ".": "./dist/todos.mjs",
+      ".": "./dist/index.mjs",
       "./package.json": "./package.json"
     }
   },
@@ -37,10 +37,11 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@dev-mesh/crypto": "workspace:*",
+    "@dev-mesh/domain": "workspace:*",
     "zod": "catalog:"
   },
   "devDependencies": {
-    "@dev-mesh/domain": "workspace:*",
     "@types/node": "^22.14.1",
     "tsdown": "catalog:",
     "typescript": "catalog:",

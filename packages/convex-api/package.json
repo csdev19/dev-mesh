@@ -6,14 +6,21 @@
   "scripts": {
     "dev": "convex dev",
     "dev:setup": "convex dev --configure --until-success",
-    "test": "vitest run"
+    "test": "vitest run",
+    "check-types": "tsc --noEmit -p convex/tsconfig.json && tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@convex-dev/rate-limiter": "0.4.3",
+    "@dev-mesh/domain": "workspace:*",
     "convex": "catalog:"
   },
   "devDependencies": {
     "@dev-mesh/config": "workspace:*",
+    "@edge-runtime/vm": "5.0.0",
+    "@types/node": "^22.14.1",
+    "convex-test": "0.0.76",
     "typescript": "catalog:",
+    "vite": "catalog:",
     "vitest": "catalog:"
   }
 }

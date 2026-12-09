@@ -1,1 +1,21 @@
 export type { ITodoRepository } from "./todo.repository";
+export type {
+  MeshResult,
+  DeviceAuth,
+  WorkspaceRecord,
+  CreateWorkspaceInput,
+  CreateWorkspaceOutput,
+  SealedKeyForDevice,
+  IWorkspaceStore,
+  OpenPairingInput,
+  OpenedPairing,
+  SubmitPairingRequestInput,
+  PairingOwnerIdentity,
+  SubmittedPairingRequest,
+  PinnedDevice,
+  ITrustStore,
+  ApprovePairingInput,
+  PairingSessionView,
+  IPairingPort,
+  ICredentialStore,
+} from "./meshControlPort";

@@ -1,0 +1,159 @@
+import type { MeshError } from "../errors/meshErrors";
+import type { CreateDeviceInput, Device, DeviceRole, LocalCredentials } from "../schemas/device";
+import type { PairingStatus, PendingDevice } from "../schemas/pairing";
+import type { Result } from "../types/result";
+
+/**
+ * Pure ports of the Dev Mesh control plane. Adapters live in outer layers
+ * (Convex client, filesystem); use cases depend only on these interfaces.
+ * Every operation reports failure through `Result<T, MeshError>`.
+ */
+
+export type MeshResult<T> = Promise<Result<T, MeshError>>;
+
+/** Authentication of an already-paired device: `SHA-256(deviceToken)` as hex. */
+export interface DeviceAuth {
+  readonly workspaceId: string;
+  readonly tokenHash: string;
+}
+
+export interface WorkspaceRecord {
+  readonly id: string;
+  readonly workspaceHash: string;
+  readonly name: string;
+  readonly keyVersion: number;
+  readonly createdAt: number;
+}
+
+export interface CreateWorkspaceInput {
+  readonly workspaceHash: string;
+  readonly name: string;
+  /** The bootstrap `owner` device. */
+  readonly device: CreateDeviceInput;
+  readonly tokenHash: string;
+}
+
+export interface CreateWorkspaceOutput {
+  readonly workspace: WorkspaceRecord;
+  readonly device: Device;
+}
+
+/** A sealed `workspaceKey` addressed to one device, used by key rotation. */
+export interface SealedKeyForDevice {
+  readonly deviceId: string;
+  readonly encryptedWorkspaceKey: string;
+}
+
+/** Workspace and device administration (`workspaces.*`, `devices.*`). */
+export interface IWorkspaceStore {
+  createWorkspace(input: CreateWorkspaceInput): MeshResult<CreateWorkspaceOutput>;
+  getWorkspace(auth: DeviceAuth): MeshResult<WorkspaceRecord>;
+  listDevices(auth: DeviceAuth): MeshResult<Device[]>;
+  /** Owner-only. Sets `revokedAt`; the revoked token is rejected immediately. */
+  revokeDevice(auth: DeviceAuth, deviceId: string): MeshResult<void>;
+  /** Owner-only. Bumps `keyVersion` and stores the re-sealed key for each device. */
+  rotateWorkspaceKey(
+    auth: DeviceAuth,
+    sealedKeys: readonly SealedKeyForDevice[],
+  ): MeshResult<{ keyVersion: number }>;
+}
+
+export interface OpenPairingInput {
+  /** `SHA-256(code)` as hex; the raw code is never sent. */
+  readonly codeHash: string;
+}
+
+export interface OpenedPairing {
+  readonly sessionId: string;
+  readonly expiresAt: number;
+}
+
+export interface SubmitPairingRequestInput {
+  readonly codeHash: string;
+  readonly device: PendingDevice;
+}
+
+export interface ApprovePairingInput {
+  readonly sessionId: string;
+  readonly assignedRole: DeviceRole;
+  /**
+   * Signed envelope holding the workspace key and device token sealed to the
+   * pending device's `exchangePublicKey`; opaque to the control plane.
+   */
+  readonly encryptedWorkspaceKey: string;
+  /** `SHA-256` of the freshly issued device token; the token itself is sealed away. */
+  readonly issuedTokenHash: string;
+}
+
+/** The owner device a pairing session belongs to, as the control plane reports it. */
+export interface PairingOwnerIdentity {
+  readonly deviceId: string;
+  readonly name: string;
+  /** Ed25519 public key. Untrusted until the humans compare the SAS that covers it. */
+  readonly signPublicKey: string;
+}
+
+export interface SubmittedPairingRequest {
+  readonly sessionId: string;
+  /** Taken server-side from the owner device row that opened the session. */
+  readonly owner: PairingOwnerIdentity;
+}
+
+/** What the joining device sees while polling its own session. */
+export interface PairingSessionView {
+  readonly sessionId: string;
+  readonly status: PairingStatus;
+  readonly assignedRole?: DeviceRole;
+  readonly encryptedWorkspaceKey?: string;
+  readonly workspaceId?: string;
+  readonly deviceId?: string;
+}
+
+/** Zero-account pairing handshake (`pairingSessions.*`). */
+export interface IPairingPort {
+  /** Owner-only. Opens a 5-minute window. */
+  open(auth: DeviceAuth, input: OpenPairingInput): MeshResult<OpenedPairing>;
+  /**
+   * Unauthenticated and rate-limited. Fails with `PAIRING_CLOSED`,
+   * `PAIRING_EXPIRED` or `PAIRING_LOCKED`.
+   */
+  submitRequest(input: SubmitPairingRequestInput): MeshResult<SubmittedPairingRequest>;
+  /** Owner-only. Returns the pending device for SAS verification, if any. */
+  getPending(
+    auth: DeviceAuth,
+    sessionId: string,
+  ): MeshResult<{ status: PairingStatus; pendingDevice: PendingDevice | null }>;
+  /** Owner-only. */
+  approve(auth: DeviceAuth, input: ApprovePairingInput): MeshResult<{ deviceId: string }>;
+  /** Owner-only. */
+  cancel(auth: DeviceAuth, sessionId: string): MeshResult<void>;
+  /** Joining device polls (or subscribes) for approval. */
+  getSession(sessionId: string, codeHash: string): MeshResult<PairingSessionView>;
+  /** Joining device confirms it stored the key; secrets are purged shortly after. */
+  ackClaim(sessionId: string, codeHash: string): MeshResult<void>;
+}
+
+/** Local persistence of `~/.dev-mesh/credentials.json` (mode `0600`). */
+export interface ICredentialStore {
+  load(): MeshResult<LocalCredentials | null>;
+  save(credentials: LocalCredentials): MeshResult<void>;
+  clear(): MeshResult<void>;
+}
+
+/**
+ * A peer whose keys a human verified on this machine (SAS-checked at pairing).
+ * Keys that merely appear in the control plane's device list are never pins.
+ */
+export interface PinnedDevice {
+  readonly deviceId: string;
+  readonly name: string;
+  readonly role: DeviceRole;
+  readonly signPublicKey: string;
+  readonly exchangePublicKey?: string | undefined;
+}
+
+/** Local store of {@link PinnedDevice}s (`~/.dev-mesh/trust-cache.json`). */
+export interface ITrustStore {
+  get(deviceId: string): Promise<PinnedDevice | null>;
+  pin(device: PinnedDevice): Promise<void>;
+}

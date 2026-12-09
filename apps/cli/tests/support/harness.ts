@@ -1,0 +1,127 @@
+/// <reference types="vite/client" />
+import rateLimiterTest from "@convex-dev/rate-limiter/test";
+import { convexTest } from "convex-test";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { runCli } from "../../src/index";
+import type { CliContext, CliIo } from "../../src/context";
+import type { ConvexLike } from "../../src/transport/convexClient";
+import schema from "../../../../packages/convex-api/convex/schema";
+
+const modules = import.meta.glob("../../../../packages/convex-api/convex/**/*.ts");
+
+/** A fresh in-process Convex backend (the same one `@dev-mesh/convex-api` is tested with). */
+export function newBackend() {
+  const t = convexTest(schema, modules);
+  rateLimiterTest.register(t, "rateLimiter");
+  return t;
+}
+export type Backend = ReturnType<typeof newBackend>;
+
+/** Adapts convex-test to the CLI's `ConvexLike`; same shape as `ConvexHttpClient`. */
+export function backendClient(t: Backend): ConvexLike {
+  return {
+    query: (ref, args) => t.query(ref as never, args as never),
+    mutation: (ref, args) => t.mutation(ref as never, args as never),
+  };
+}
+
+const realSetImmediate = setImmediate;
+export const tick = (): Promise<void> => new Promise((resolve) => realSetImmediate(resolve));
+
+export async function waitFor(condition: () => boolean, what: string): Promise<void> {
+  // performance.now is not faked; a tick budget would be flaky under load.
+  const deadline = performance.now() + 20_000;
+  while (performance.now() < deadline) {
+    if (condition()) return;
+    await tick();
+  }
+  throw new Error(`Timed out waiting for ${what}`);
+}
+
+/** One simulated machine: its own `$HOME`, its own captured terminal. */
+export class TestDevice {
+  readonly home: string;
+  readonly stdout: string[] = [];
+  readonly stderr: string[] = [];
+  /** Answers `prompt` questions. Replace per scenario. */
+  answer: (question: string) => Promise<string> = async () => "";
+
+  constructor(
+    readonly label: string,
+    private readonly t: Backend,
+  ) {
+    this.home = mkdtempSync(join(tmpdir(), `dev-mesh-${label}-`));
+  }
+
+  private get io(): CliIo {
+    return {
+      out: (line) => this.stdout.push(line),
+      err: (line) => this.stderr.push(line),
+      prompt: async (question) => {
+        this.stdout.push(question);
+        return this.answer(question);
+      },
+    };
+  }
+
+  private get ctx(): CliContext {
+    return {
+      env: { HOME: this.home },
+      home: this.home,
+      io: this.io,
+      connect: () => backendClient(this.t),
+      sleep: tick,
+      pollIntervalMs: 0,
+      now: () => Date.now(),
+      hostProfile: () => ({ name: this.label, platform: "linux", arch: "x86_64" }),
+    };
+  }
+
+  run(...argv: string[]): Promise<number> {
+    return runCli(argv, this.ctx);
+  }
+
+  dispose(): void {
+    rmSync(this.home, { recursive: true, force: true });
+  }
+
+  get output(): string {
+    return [...this.stdout, ...this.stderr].join("\n");
+  }
+
+  get credentialsPath(): string {
+    return join(this.home, ".dev-mesh", "credentials.json");
+  }
+
+  /** Test-only peek at the stored secrets. */
+  credentials(): Record<string, string | number> {
+    return JSON.parse(readFileSync(this.credentialsPath, "utf8")) as Record<
+      string,
+      string | number
+    >;
+  }
+
+  mode(path: string): number {
+    return statSync(path).mode & 0o777;
+  }
+
+  /** The most recent `Verification digits: NNNN` line shown on this device. */
+  shownDigits(): string | null {
+    for (const line of [...this.stdout].reverse()) {
+      const match = /Verification digits: (\d{4})/.exec(line);
+      if (match) return match[1] as string;
+    }
+    return null;
+  }
+
+  /** The pairing code shown by `dev-mesh pair`. */
+  shownCode(): string | null {
+    for (const line of this.stdout) {
+      const match = /Pairing code: ([0-9A-Z]{4}-[0-9A-Z]{4})/.exec(line);
+      if (match) return match[1] as string;
+    }
+    return null;
+  }
+}
