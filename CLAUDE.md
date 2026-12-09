@@ -22,7 +22,7 @@ re-document them here):
 - `domain` (`@dev-mesh/domain`) never imports from `application`, `infra-*`, or any app.
 - `crypto` (`@dev-mesh/crypto`) is pure and has **zero runtime dependencies** on apps or `infra-*`.
 - `application` (`@dev-mesh/application`) never imports from `infra-*` (uses domain interfaces).
-- `infra-*` (`@dev-mesh/infra-auth`, `@dev-mesh/infra-db`) never imports from `application`.
+- `infra-*` packages (none exist today) never import from `application`.
 - `apps/cli` (`@dev-mesh/cli`) is an outer app layer: it wires `@dev-mesh/domain`, `@dev-mesh/crypto`,
   and local device/relay adapters, and must never be imported by any package.
 - `apps/fullstack-fn-and-convex` is an outer app layer: it wires web UI, server functions, and
@@ -87,6 +87,4 @@ re-document them here):
 - `bun run verify` — Run full lint, format check, env check, package builds, type-check, and tests
 - `bun run dev:fullstack-convex` — Start the TanStack Start + Convex web app
 - `bun run dev:convex` — Start Convex dev deployment (`@dev-mesh/convex-api`)
-- `bun run db:push` — Push Drizzle schema to DB (run from monorepo root, NOT from `packages/infra-db/`). The `db:*` scripts wrap `varlock run --path apps/fullstack-fn-and-convex/ --filter=DATABASE_URL`
-- `bun run db:studio` — Open Drizzle Studio to inspect DB
 - `bun run env:pull [--app=apps/<name>]` — Generate that app's local dotenv file from Infisical `dev` (refuses `--env=prod`; never writes `.env.local`)
