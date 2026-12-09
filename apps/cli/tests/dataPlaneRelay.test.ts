@@ -91,15 +91,30 @@ async function setup(tuning: Record<string, unknown> = FAST) {
   return { fx, relay, client, logs };
 }
 
+describe("relayEndpointUrl", () => {
+  it("keeps only origin and path of the base URL", () => {
+    expect(relayEndpointUrl("https://relay.example.test")).toBe("wss://relay.example.test/");
+    expect(relayEndpointUrl("https://u:p@relay.example.test/base?x=1#h")).toBe(
+      "wss://relay.example.test/base",
+    );
+  });
+});
+
 describe("relay client", () => {
-  it("opens one runner seat per session in the derived room, and publishes the room URL", async () => {
+  it("opens one runner seat per session in the derived room, and publishes only the relay base URL", async () => {
     const { fx, relay, client } = await setup();
     const endpoints = await client.sync([SESSION, "dev-two"]);
     expect(relay.seats).toHaveLength(2);
     const room = await fx.host.roomId(SESSION);
     expect(relay.seats[0]?.url).toBe(`wss://relay.example.test/rooms/${room}?role=runner`);
-    expect(endpoints.get(SESSION)).toBe(relayEndpointUrl(RELAY_URL, room));
-    expect(endpoints.get(SESSION)).not.toContain("role=");
+    // The room id is derived from the workspace key and must never reach Convex.
+    expect(endpoints.get(SESSION)).toBe(relayEndpointUrl(RELAY_URL));
+    expect(endpoints.get(SESSION)).toBe("wss://relay.example.test/");
+    for (const url of endpoints.values()) {
+      expect(url).not.toContain(room);
+      expect(url).not.toContain("/rooms/");
+      expect(url).not.toContain("role=");
+    }
     // A second sync with the same names keeps the seats; dropping a name closes its seat.
     await client.sync([SESSION, "dev-two"]);
     expect(relay.seats).toHaveLength(2);

@@ -76,10 +76,19 @@ export interface RelayClientOptions {
   readonly tuning?: RelayTuning;
 }
 
-/** The pointer Convex stores for a session: the room URL without the role query. */
-export function relayEndpointUrl(relayUrl: string, roomId: string): string {
-  const url = new URL(relayRoomUrl(relayUrl, roomId, "runner"));
+/**
+ * The pointer Convex stores for a session: the relay BASE URL only. The room id
+ * is derived from the workspace key (which Convex and guests never hold), so it
+ * must never be published: anyone who learns it can take the browser seat of the
+ * room and lock the real browser out.
+ */
+export function relayEndpointUrl(relayUrl: string): string {
+  const url = new URL(relayUrl);
+  url.protocol = url.protocol === "http:" || url.protocol === "ws:" ? "ws:" : "wss:";
+  url.username = "";
+  url.password = "";
   url.search = "";
+  url.hash = "";
   return url.toString();
 }
 
@@ -273,7 +282,7 @@ export class RelayClient {
     const endpoints = new Map<string, string>();
     for (const name of sessionNames) {
       const roomId = await this.options.host.roomId(name);
-      endpoints.set(name, relayEndpointUrl(this.options.relayUrl, roomId));
+      endpoints.set(name, relayEndpointUrl(this.options.relayUrl));
       if (!this.seats.has(name)) {
         const seat = new RelaySeat(
           name,

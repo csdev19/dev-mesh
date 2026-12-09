@@ -24,7 +24,7 @@ afterEach(() => {
 });
 
 const TS = "wss://box.tail1234.ts.net/pty/main";
-const RELAY = "wss://relay.example.com/rooms/Zm9vYmFyYmF6";
+const RELAY = "wss://relay.example.com/";
 
 const session = (name = "main", overrides: Record<string, unknown> = {}) => ({
   tmuxName: name,
@@ -180,16 +180,22 @@ describe("sessions.replaceForDevice", () => {
       ["tailscale_serve", "wss://box.tail1234.ts.net\\@evil.com/pty"],
       ["tailscale_serve", "wss://box.tail1234.ts.net/%2e%2e/x"],
       ["tailscale_serve", "wss://box.tail1234.ts.net/a/../x"],
-      ["e2ee_relay", "https://relay.example.com/rooms/abc"],
+      ["e2ee_relay", "https://relay.example.com/"],
+      ["e2ee_relay", "wss://relay.example.com/?secret=k"],
+      ["e2ee_relay", "wss://relay.example.com/?"],
+      ["e2ee_relay", "wss://relay.example.com/#frag"],
+      ["e2ee_relay", "wss://u@relay.example.com/"],
+      ["e2ee_relay", "wss://localhost/"],
+      ["e2ee_relay", "wss://10.0.0.5/"],
+      ["e2ee_relay", "wss://[::1]/"],
+      ["e2ee_relay", "wss://intranet/"],
+      // A room id is derived from the workspace key and must never be published.
+      ["e2ee_relay", "wss://relay.example.com/rooms/Zm9vYmFyYmF6"],
       ["e2ee_relay", "wss://relay.example.com/rooms/abc?secret=k"],
-      ["e2ee_relay", "wss://relay.example.com/rooms/abc?"],
-      ["e2ee_relay", "wss://u@relay.example.com/rooms/abc"],
-      ["e2ee_relay", "wss://relay.example.com/"],
-      ["e2ee_relay", "wss://relay.example.com"],
-      ["e2ee_relay", "wss://localhost/rooms/abc"],
-      ["e2ee_relay", "wss://10.0.0.5/rooms/abc"],
-      ["e2ee_relay", "wss://[::1]/rooms/abc"],
-      ["e2ee_relay", "wss://intranet/rooms/abc"],
+      ["e2ee_relay", "wss://relay.example.com/rooms"],
+      ["e2ee_relay", "wss://relay.example.com/Rooms/abc"],
+      ["e2ee_relay", "wss://relay.example.com/base/rooms/abc"],
+      ["e2ee_relay", "wss://relay.example.com//rooms//abc"],
       ["e2ee_relay", `wss://relay.example.com/${"a".repeat(600)}`],
     ];
     for (const [transport, endpointUrl] of badUrls) {
@@ -204,6 +210,17 @@ describe("sessions.replaceForDevice", () => {
         ])
       ).error,
     ).toBeNull();
+    // The bare host and a base path (relay behind a prefix) are fine.
+    for (const endpointUrl of ["wss://relay.example.com", "wss://relay.example.com/relay-v1"]) {
+      const ok = await replaceSessions(runner, [
+        session("b", { transport: "e2ee_relay", endpointUrl }),
+      ]);
+      expect(ok.error, endpointUrl).toBeNull();
+    }
+    await replaceSessions(runner, [
+      session("a"),
+      session("b", { transport: "e2ee_relay", endpointUrl: RELAY }),
+    ]);
     expect((await listSessions(owner)).data?.map((s) => s.transport)).toEqual([
       "tailscale_serve",
       "e2ee_relay",

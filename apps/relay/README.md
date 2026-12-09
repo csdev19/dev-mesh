@@ -75,7 +75,10 @@ What it can do, and what limits the damage:
 - **Deny service.** It can drop, delay or cut any connection. A tmux session survives; the browser
   reconnects. Anyone who knows a room id can occupy a seat (the real peer gets `4409`) until the
   idle timeout, but cannot learn anything or attach: the handshake needs a pinned owner key. Room
-  ids are secret (they derive from the workspace key), so only members can compute them.
+  ids are derived from the workspace key on both ends and are never published: the host tells the
+  control plane (Convex) only the relay base URL, never a `/rooms/<id>` URL, and Convex refuses a
+  relay endpoint with a `/rooms/` path. So the only parties that learn a room id are the workspace
+  members who hold the key and the relay itself, which sees every room it serves.
 - **Run up your bill.** The per-room bucket, the frame size cap and the idle timeout bound this.
   There is no global rate limit; add a Cloudflare rate-limiting rule on `/rooms/*` if you expose the
   Worker widely.

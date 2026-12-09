@@ -83,8 +83,11 @@ export function requireSafeText(value: string, field: string, maxLength: number)
  * - No userinfo, query string or fragment: a pointer must never carry a
  *   credential (attach tickets and relay secrets travel out of band).
  * - `tailscale_serve`: the host must be a MagicDNS name (`*.ts.net`).
- * - `e2ee_relay`: an opaque relay room URL on a public DNS name (no IP
- *   literal, `localhost` or single-label host), with a non-root path.
+ * - `e2ee_relay`: the relay BASE URL on a public DNS name (no IP literal,
+ *   `localhost` or single-label host). The path may be the root. A `/rooms/`
+ *   path is refused: room ids are derived from the workspace key on the host
+ *   and in the browser, so they must never be published to Convex, where any
+ *   device (guests included) could read them and squat the browser seat.
  */
 export function requireEndpointUrl(
   value: string,
@@ -140,8 +143,13 @@ export function requireEndpointUrl(
   ) {
     throw bad(`${field} must point at a public relay host name.`);
   }
-  if (url.pathname === "/" || !URL_PATH.test(url.pathname)) {
-    throw bad(`${field} must be an opaque relay room URL with a plain path.`);
+  if (!URL_PATH.test(url.pathname)) throw bad(`${field} has an invalid path.`);
+  if (/\/rooms(\/|$)/i.test(url.pathname)) {
+    throw bad(`${field} must be the relay base URL; a room path must not be published.`);
+  }
+  // Sessions publish the bare relay URL; other pointers (previews) still need a path.
+  if (scheme === "https:" && url.pathname === "/") {
+    throw bad(`${field} must have a plain path.`);
   }
 }
 
