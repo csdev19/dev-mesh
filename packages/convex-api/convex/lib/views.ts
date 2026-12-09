@@ -181,7 +181,22 @@ export const publicActionRunValidator = v.object({
   finishedAt: v.optional(v.number()),
 });
 
-export function toPublicActionRun(run: Doc<"actionRuns">) {
+/**
+ * Who may receive a run's encrypted output tail: owner devices and the run's
+ * own target device. A guest, or a runner that is not the target, still gets
+ * the row (status, params, exit code) but never `outputCiphertext`,
+ * `outputNonce` or `outputKeyVersion`. This server-side filter is the only
+ * per-role secrecy of the output: guests hold the workspaceKey (they read the
+ * inbox with it), so the ciphertext itself would not stop them.
+ */
+export function canReadRunOutput(
+  viewer: { readonly _id: unknown; readonly role: string },
+  run: { readonly targetDeviceId: unknown },
+): boolean {
+  return viewer.role === "owner" || viewer._id === run.targetDeviceId;
+}
+
+export function toPublicActionRun(run: Doc<"actionRuns">, includeOutput: boolean) {
   return {
     id: run._id as string,
     runId: run.runId,
@@ -199,9 +214,13 @@ export function toPublicActionRun(run: Doc<"actionRuns">) {
     status: run.status,
     ...(run.exitCode !== undefined ? { exitCode: run.exitCode } : {}),
     ...(run.rejectionReason !== undefined ? { rejectionReason: run.rejectionReason } : {}),
-    ...(run.outputCiphertext !== undefined ? { outputCiphertext: run.outputCiphertext } : {}),
-    ...(run.outputNonce !== undefined ? { outputNonce: run.outputNonce } : {}),
-    ...(run.outputKeyVersion !== undefined ? { outputKeyVersion: run.outputKeyVersion } : {}),
+    ...(includeOutput && run.outputCiphertext !== undefined
+      ? { outputCiphertext: run.outputCiphertext }
+      : {}),
+    ...(includeOutput && run.outputNonce !== undefined ? { outputNonce: run.outputNonce } : {}),
+    ...(includeOutput && run.outputKeyVersion !== undefined
+      ? { outputKeyVersion: run.outputKeyVersion }
+      : {}),
     ...(run.startedAt !== undefined ? { startedAt: run.startedAt } : {}),
     ...(run.finishedAt !== undefined ? { finishedAt: run.finishedAt } : {}),
   };

@@ -135,6 +135,19 @@ describe("buildActionGroups", () => {
     expect(row.issuerName).toBe("pixel");
   });
 
+  it("shows a run without output fields (what the control plane sends a guest) as having none", async () => {
+    // The control plane omits outputCiphertext/outputNonce/outputKeyVersion for guests.
+    const [group] = buildActionGroups(
+      input({
+        actions: [await makeAction()],
+        runs: [makeRun({ status: "succeeded", exitCode: 0 })],
+      }),
+    );
+    const row = group!.actions[0]!.runs[0]!;
+    expect(row.hasOutput).toBe(false);
+    expect(row.statusLabel).toBe("succeeded");
+  });
+
   it("covers every run status", () => {
     expect(Object.keys(RUN_STATUS_VIEW).sort()).toEqual(
       ["failed", "queued", "rejected", "running", "succeeded", "timed_out"].sort(),

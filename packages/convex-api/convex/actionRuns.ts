@@ -16,7 +16,7 @@ import {
 import { requireDevice } from "./lib/auth";
 import { attempt, MeshFailure, resultOf } from "./lib/errors";
 import { rateLimiter } from "./lib/rateLimits";
-import { publicActionRunValidator, toPublicActionRun } from "./lib/views";
+import { canReadRunOutput, publicActionRunValidator, toPublicActionRun } from "./lib/views";
 import { actionRunFinalStatusValidator, actionRunStatusValidator } from "./schema";
 
 /**
@@ -221,7 +221,7 @@ export const claim = mutation({
         throw new MeshFailure("CONFLICT", "The run is no longer queued.");
       }
       await ctx.db.patch(run._id, { status: "running", startedAt: Date.now() });
-      return toPublicActionRun((await ctx.db.get(run._id)) as Doc<"actionRuns">);
+      return toPublicActionRun((await ctx.db.get(run._id)) as Doc<"actionRuns">, true);
     }),
 });
 
@@ -264,7 +264,7 @@ export const complete = mutation({
         outputKeyVersion: args.outputKeyVersion,
         finishedAt: args.finishedAt,
       });
-      return toPublicActionRun((await ctx.db.get(run._id)) as Doc<"actionRuns">);
+      return toPublicActionRun((await ctx.db.get(run._id)) as Doc<"actionRuns">, true);
     }),
 });
 
@@ -287,14 +287,17 @@ export const listQueuedForTarget = query({
           q.eq("targetDeviceId", device._id).eq("status", "queued"),
         )
         .take(MAX_QUEUED_RUNS_LISTED);
-      return runs.map(toPublicActionRun);
+      return runs.map((run) => toPublicActionRun(run, true));
     }),
 });
 
 /**
  * Newest-first page of the workspace's runs (optionally one target device and
  * one status). `limit` defaults to 20 and is capped at 50; pass `nextCursor`
- * back as `cursor`. Readable by any non-revoked device of the workspace.
+ * back as `cursor`. Readable by any non-revoked device of the workspace, but
+ * only owner devices (and a run's own target) receive the output fields: a
+ * guest or a foreign runner gets the row with `outputCiphertext`,
+ * `outputNonce` and `outputKeyVersion` omitted.
  */
 export const listRecent = query({
   args: {
@@ -310,7 +313,7 @@ export const listRecent = query({
   ),
   handler: (ctx, args) =>
     attempt(async () => {
-      const { workspace } = await requireDevice(ctx, args.workspaceId, args.tokenHash);
+      const { device, workspace } = await requireDevice(ctx, args.workspaceId, args.tokenHash);
       const numItems = resolveRunPageSize(args.limit);
       let targetId: Id<"devices"> | null = null;
       if (args.targetDeviceId !== undefined) {
@@ -340,7 +343,7 @@ export const listRecent = query({
         throw new MeshFailure("INVALID_ARGUMENT", "cursor is invalid.");
       }
       return {
-        runs: page.page.map(toPublicActionRun),
+        runs: page.page.map((run) => toPublicActionRun(run, canReadRunOutput(device, run))),
         ...(page.isDone ? {} : { nextCursor: page.continueCursor }),
       };
     }),

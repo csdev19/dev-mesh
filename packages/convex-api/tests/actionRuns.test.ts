@@ -376,6 +376,63 @@ describe("actionRuns.complete", () => {
     expect(result.data?.finishedAt).toBeLessThanOrEqual(Date.now());
   });
 
+  it("never hands the output ciphertext to a guest or a foreign runner, through any query", async () => {
+    const queued = await claimed();
+    const outputCiphertext = "QUJDREVGRw";
+    const completed = await t.mutation(
+      api.actionRuns.complete,
+      done(queued.runId, {
+        outputCiphertext,
+        outputNonce: "bm9uY2Utbm9uY2U1",
+        outputKeyVersion: 1,
+      }),
+    );
+    expect(completed.data?.outputCiphertext).toBe(outputCiphertext);
+
+    const seenBy = async (who: Pick<Ctx, "tokenHash" | "workspaceId">, extra = {}) =>
+      (await t.query(api.actionRuns.listRecent, { ...auth(who), ...extra })).data?.runs ?? [];
+
+    // Owners and the run's target read it, on every filter.
+    for (const who of [owner, runner]) {
+      for (const extra of [
+        {},
+        { targetDeviceId: runner.deviceId },
+        { status: "succeeded" as const },
+      ]) {
+        const rows = await seenBy(who, extra);
+        expect(rows[0]?.outputCiphertext, `${who.tokenHash} ${JSON.stringify(extra)}`).toBe(
+          outputCiphertext,
+        );
+        expect(rows[0]?.outputNonce).toBeDefined();
+      }
+    }
+
+    // A guest and another runner get the row (it is visible by design) without the output.
+    for (const who of [guest, otherRunner]) {
+      for (const extra of [
+        {},
+        { targetDeviceId: runner.deviceId },
+        { status: "succeeded" as const },
+      ]) {
+        const rows = await seenBy(who, extra);
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({ runId: queued.runId, status: "succeeded", exitCode: 0 });
+        expect(rows[0]).not.toHaveProperty("outputCiphertext");
+        expect(rows[0]).not.toHaveProperty("outputNonce");
+        expect(rows[0]).not.toHaveProperty("outputKeyVersion");
+      }
+      // The only other run readers refuse them outright.
+      const queue = await t.query(api.actionRuns.listQueuedForTarget, {
+        ...auth(who),
+        targetDeviceId: runner.deviceId,
+      });
+      expect(queue.error?.code).toBe("UNAUTHORIZED");
+      expect(JSON.stringify(queue)).not.toContain(outputCiphertext);
+      const claim = await t.mutation(api.actionRuns.claim, { ...auth(who), runId: queued.runId });
+      expect(JSON.stringify(claim)).not.toContain(outputCiphertext);
+    }
+  });
+
   it("rejects an oversized or malformed output", async () => {
     const queued = await claimed();
     const nonce = { outputNonce: "bm9uY2Utbm9uY2U1", outputKeyVersion: 1 };
