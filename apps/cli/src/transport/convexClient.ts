@@ -1,6 +1,6 @@
 import { ConvexHttpClient } from "convex/browser";
 import type { FunctionReference } from "convex/server";
-import { PairingInvitePayloadSchema } from "@dev-mesh/domain/schemas";
+import { ConvexUrlSchema, isAllowedConvexUrl } from "@dev-mesh/domain/schemas";
 
 /** Environment variable that selects the control plane when `--convex` is absent. */
 export const CONVEX_URL_ENV = "DEV_MESH_CONVEX_URL";
@@ -25,6 +25,14 @@ export type ConvexConnector = (url: string) => ConvexLike;
 
 /** Real client. `ConvexHttpClient` is stateless HTTP: fine for one-shot commands and polling. */
 export const connectConvexHttp: ConvexConnector = (url) => {
+  // Last line of defence for every path that reaches the network (flag, env, stored
+  // credentials, invite link): the control plane carries pairing traffic, so plain http
+  // is refused except for a local development backend.
+  if (!isAllowedConvexUrl(url)) {
+    throw new Error(
+      `Refusing to connect to "${url}": the Convex URL must be https (http only for localhost or 127.0.0.1).`,
+    );
+  }
   const client = new ConvexHttpClient(url, { logger: false });
   return {
     query: (ref, args) => client.query(ref, args),
@@ -39,7 +47,7 @@ export type ConvexUrlResult =
 /**
  * Picks the control-plane URL: `--convex` flag, then `DEV_MESH_CONVEX_URL`,
  * then the stored credentials' URL, then {@link DEFAULT_CONVEX_URL}.
- * The result is validated (`http(s)` URL) and normalized without a trailing slash.
+ * The result must be an `https` URL (`http` only for localhost / 127.0.0.1) and normalized without a trailing slash.
  */
 export function resolveConvexUrl(options: {
   readonly flag?: string | undefined;
@@ -54,9 +62,12 @@ export function resolveConvexUrl(options: {
       error: `No Convex URL. Pass --convex <url> or set ${CONVEX_URL_ENV}.`,
     };
   }
-  const parsed = PairingInvitePayloadSchema.shape.convexUrl.safeParse(candidate);
+  const parsed = ConvexUrlSchema.safeParse(candidate);
   if (!parsed.success) {
-    return { data: null, error: `Invalid Convex URL "${candidate}"; expected http(s)://...` };
+    return {
+      data: null,
+      error: `Invalid Convex URL "${candidate}"; expected https://... (http is accepted only for localhost and 127.0.0.1)`,
+    };
   }
   return { data: parsed.data.replace(/\/+$/, ""), error: null };
 }

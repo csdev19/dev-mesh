@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hashToken } from "@dev-mesh/crypto";
 import { ConvexControlPlane } from "../src/transport/convexControlPlane";
@@ -164,6 +165,49 @@ describe("dev-mesh against the real convex-api backend", () => {
     expect(joinCode).toBe(1);
     expect(laptop.stderr.join("\n")).toContain("PAIRING_CLOSED");
     expect(existsSync(laptop.credentialsPath)).toBe(false);
+  });
+
+  it("pins both sides at pairing, and rotation refuses a device whose pin is missing or whose keys changed", async () => {
+    expect(await owner.run("init", "--convex", URL)).toBe(0);
+    expect(await pairLaptop("runner")).toEqual({ ownerCode: 0, joinCode: 0 });
+    const ownerTrust = join(owner.home, ".dev-mesh", "trust-cache.json");
+    expect(existsSync(ownerTrust)).toBe(true);
+    expect(owner.mode(ownerTrust)).toBe(0o600);
+    expect(existsSync(join(laptop.home, ".dev-mesh", "trust-cache.json"))).toBe(true);
+
+    // Verified: the table says active and a rotation succeeds.
+    expect(await owner.run("devices")).toBe(0);
+    expect(owner.output).not.toContain("unverified");
+
+    // The backend swaps the laptop's exchange key: the pin no longer matches.
+    const swapped = "A".repeat(43);
+    await t.run(async (ctx) => {
+      const rows = await ctx.db.query("devices").collect();
+      const row = rows.find((r) => r.name === "laptop");
+      if (!row) throw new Error("laptop row missing");
+      await ctx.db.patch(row._id, { exchangePublicKey: swapped });
+    });
+    expect(await owner.run("devices")).toBe(0);
+    expect(owner.output).toContain("KEYS CHANGED");
+    expect(await owner.run("rotate-key")).toBe(1);
+    expect(owner.stderr.join("\n")).toContain("different keys");
+    expect(owner.credentials().keyVersion).toBe(1);
+
+    // Revoking the suspicious device first removes it from the recipients: --rotate then works.
+    const laptopId = laptop.credentials().deviceId as string;
+    expect(await owner.run("revoke", laptopId, "--rotate")).toBe(0);
+    expect(owner.credentials().keyVersion).toBe(2);
+  });
+
+  it("refuses to rotate while an active device was never verified on this machine", async () => {
+    expect(await owner.run("init", "--convex", URL)).toBe(0);
+    expect(await pairLaptop("runner")).toEqual({ ownerCode: 0, joinCode: 0 });
+    rmSync(join(owner.home, ".dev-mesh", "trust-cache.json"));
+    expect(await owner.run("devices")).toBe(0);
+    expect(owner.output).toContain("unverified");
+    expect(await owner.run("rotate-key")).toBe(1);
+    expect(owner.stderr.join("\n")).toContain("never verified");
+    expect(owner.credentials().keyVersion).toBe(1);
   });
 
   it("refuses a second join when credentials exist, and a non-owner cannot pair", async () => {

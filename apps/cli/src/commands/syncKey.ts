@@ -1,7 +1,14 @@
 import { openSealedWorkspaceKey } from "@dev-mesh/application";
 import type { ParsedArgs } from "../args";
 import type { CliContext } from "../context";
-import { EXIT_OK, credentialStore, deviceAuth, openSession, reportError } from "./common";
+import {
+  EXIT_OK,
+  credentialStore,
+  deviceAuth,
+  openSession,
+  reportError,
+  trustStore,
+} from "./common";
 
 /**
  * `dev-mesh sync-key`: picks up a rotated workspace key that the owner sealed
@@ -22,6 +29,7 @@ export async function syncKeyCommand(_args: ParsedArgs, ctx: CliContext): Promis
 
   const key = await openSealedWorkspaceKey({
     credentials,
+    trust: trustStore(ctx),
     encryptedWorkspaceKey: pending.data.encryptedWorkspaceKey,
     keyVersion: pending.data.keyVersion,
   });

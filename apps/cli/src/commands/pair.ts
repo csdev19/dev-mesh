@@ -3,17 +3,15 @@ import { DeviceRoleSchema } from "@dev-mesh/domain/schemas";
 import { renderUnicodeCompact } from "uqr";
 import type { ParsedArgs } from "../args";
 import type { CliContext } from "../context";
-import { TrustCacheStore } from "../storage/trustCache";
 import {
   EXIT_FAILURE,
   EXIT_OK,
-  deviceAuth,
   hasFlag,
   openSession,
   reportError,
   stringFlag,
+  trustStore,
   usageError,
-  type Session,
 } from "./common";
 
 /** True when the human typed yes. Anything else, including EOF, is a no. */
@@ -51,14 +49,20 @@ export async function pairCommand(args: ParsedArgs, ctx: CliContext): Promise<nu
 
   for (;;) {
     const view = await getPendingJoin({ pairing: plane }, { credentials, sessionId, code });
-    if (view.error) return reportError(ctx, view.error);
-    const { status, pendingDevice, sas, sasMatches } = view.data;
+    if (view.error) {
+      if (view.error.code === "INVALID_SIGNATURE") {
+        // The pending record cannot be turned into verification digits: refuse it.
+        await rejectJoin({ pairing: plane }, { credentials, sessionId });
+      }
+      return reportError(ctx, view.error);
+    }
+    const { status, pendingDevice, sas } = view.data;
 
     if (status === "cancelled" || status === "expired") {
       ctx.io.err(`The pairing session is ${status}. Run \`dev-mesh pair\` again.`);
       return EXIT_FAILURE;
     }
-    if (pendingDevice === null) {
+    if (pendingDevice === null || sas === null) {
       if (ctx.now() > expiresAt) {
         ctx.io.err("The pairing session expired. Run `dev-mesh pair` again.");
         return EXIT_FAILURE;
@@ -67,19 +71,11 @@ export async function pairCommand(args: ParsedArgs, ctx: CliContext): Promise<nu
       continue;
     }
 
-    if (!sasMatches) {
-      ctx.io.err(
-        "The join request does not match its verification digits: it may have been tampered with.",
-      );
-      await rejectJoin({ pairing: plane }, { credentials, sessionId });
-      return EXIT_FAILURE;
-    }
-
     ctx.io.out("");
     ctx.io.out(
       `"${pendingDevice.name}" (${pendingDevice.platform}) wants to join as ${role.data}.`,
     );
-    ctx.io.out(`Verification digits: ${sas ?? ""}`);
+    ctx.io.out(`Verification digits: ${sas}`);
     const answer = await ctx.io.prompt(
       "Do the same digits appear on that device? Approve only if they match. [y/N] ",
     );
@@ -90,20 +86,12 @@ export async function pairCommand(args: ParsedArgs, ctx: CliContext): Promise<nu
     }
 
     const approved = await approveJoin(
-      { workspaces: plane, pairing: plane },
-      { credentials, sessionId, code, assignedRole: role.data },
+      { workspaces: plane, pairing: plane, trust: trustStore(ctx) },
+      { credentials, sessionId, code, assignedRole: role.data, confirmedSas: sas },
     );
     if (approved.error) return reportError(ctx, approved.error);
 
-    await pinKnownDevices(ctx, session);
     ctx.io.out(`Approved "${approved.data.deviceName}" as ${approved.data.assignedRole}.`);
     return EXIT_OK;
-  }
-}
-
-async function pinKnownDevices(ctx: CliContext, { credentials, plane }: Session): Promise<void> {
-  const listed = await plane.listDevices(await deviceAuth(credentials));
-  if (listed.error === null) {
-    await new TrustCacheStore(ctx.home).observe(listed.data, ctx.now());
   }
 }

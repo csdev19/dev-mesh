@@ -5,6 +5,7 @@ import type { LocalCredentials } from "@dev-mesh/domain/schemas";
 import { hasFlag, stringFlag, type ParsedArgs } from "../args";
 import type { CliContext } from "../context";
 import { FileCredentialStore } from "../storage/credentials";
+import { TrustCacheStore } from "../storage/trustCache";
 import { ConvexControlPlane } from "../transport/convexControlPlane";
 
 export const EXIT_OK = 0;
@@ -27,6 +28,10 @@ export function usageError(ctx: CliContext, message: string): number {
 
 export function credentialStore(ctx: CliContext): FileCredentialStore {
   return new FileCredentialStore(ctx.home);
+}
+
+export function trustStore(ctx: CliContext): TrustCacheStore {
+  return new TrustCacheStore(ctx.home, ctx.now);
 }
 
 export function controlPlane(

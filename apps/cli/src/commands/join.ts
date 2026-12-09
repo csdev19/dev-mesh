@@ -10,6 +10,7 @@ import {
   hasFlag,
   reportError,
   stringFlag,
+  trustStore,
   usageError,
 } from "./common";
 
@@ -51,10 +52,18 @@ export async function joinCommand(args: ParsedArgs, ctx: CliContext): Promise<nu
   if (join.error) return reportError(ctx, join.error);
 
   ctx.io.out(`Verification digits: ${join.data.sas}`);
-  ctx.io.out("Check that the owner sees the same digits, then wait for approval...");
+  ctx.io.out(
+    `Check that the owner "${join.data.owner.name}" sees the same digits, then wait for approval...`,
+  );
 
   const claimed = await claimApproval(
-    { workspaces: plane, pairing: plane, credentials: store, sleep: ctx.sleep },
+    {
+      workspaces: plane,
+      pairing: plane,
+      credentials: store,
+      trust: trustStore(ctx),
+      sleep: ctx.sleep,
+    },
     { join: join.data, intervalMs: ctx.pollIntervalMs },
   );
   if (claimed.error) return reportError(ctx, claimed.error);

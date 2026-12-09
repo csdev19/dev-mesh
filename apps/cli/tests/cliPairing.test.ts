@@ -3,7 +3,7 @@ import { buildInviteUri, parseInvite } from "@dev-mesh/application";
 import { renderUnicodeCompact } from "uqr";
 import { parseArgs, stringFlag } from "../src/args";
 import { CLI_COMMANDS, formatHelp, runCli } from "../src/index";
-import { CONVEX_URL_ENV, resolveConvexUrl } from "../src/transport/convexClient";
+import { CONVEX_URL_ENV, connectConvexHttp, resolveConvexUrl } from "../src/transport/convexClient";
 import { isYes } from "../src/commands/pair";
 import { TestDevice, newBackend } from "./support/harness";
 
@@ -23,6 +23,25 @@ describe("BYOC Convex URL resolution", () => {
     expect(resolveConvexUrl({ flag: "http://127.0.0.1:3210///" }).data).toBe(
       "http://127.0.0.1:3210",
     );
+  });
+
+  it("rejects plain http except for localhost and 127.0.0.1, wherever the URL comes from", () => {
+    for (const url of [
+      "http://mesh.example.com",
+      "http://192.168.0.7:3210",
+      "http://localhost.evil.test",
+    ]) {
+      expect(resolveConvexUrl({ flag: url }).error).toContain("https");
+      expect(resolveConvexUrl({ env: { [CONVEX_URL_ENV]: url } }).error).toContain("https");
+      expect(resolveConvexUrl({ stored: url }).error).toContain("https");
+    }
+    expect(resolveConvexUrl({ flag: "http://localhost:3210" }).data).toBe("http://localhost:3210");
+  });
+
+  it("refuses to open a network connection to a non-https URL", () => {
+    expect(() => connectConvexHttp("http://mesh.example.com")).toThrow(/must be https/);
+    expect(() => connectConvexHttp("https://mesh.example.convex.cloud")).not.toThrow();
+    expect(() => connectConvexHttp("http://127.0.0.1:3210")).not.toThrow();
   });
 
   it("rejects missing and non-http(s) URLs with a clear message", () => {

@@ -13,6 +13,7 @@ import type {
   PairingSessionView,
   SealedKeyForDevice,
   SubmitPairingRequestInput,
+  SubmittedPairingRequest,
   WorkspaceRecord,
 } from "@dev-mesh/domain/repositories";
 import {
@@ -23,7 +24,18 @@ import {
   type PairingStatus,
   type PendingDevice,
 } from "@dev-mesh/domain/schemas";
+import { z } from "zod";
 import type { ConvexLike } from "./convexClient";
+
+const SubmittedRequestSchema = z.object({
+  sessionId: z.string().min(1),
+  owner: z.object({
+    deviceId: z.string().min(1),
+    name: z.string(),
+    signPublicKey: z.string().min(1),
+  }),
+});
+const ApprovedSchema = z.object({ deviceId: z.string().min(1) });
 
 const query = (name: string) => makeFunctionReference<"query">(name);
 const mutation = (name: string) => makeFunctionReference<"mutation">(name);
@@ -226,13 +238,16 @@ export class ConvexControlPlane implements IWorkspaceStore, IPairingPort {
     );
   }
 
-  submitRequest(input: SubmitPairingRequestInput): MeshResult<{ sessionId: string }> {
-    return call(
+  submitRequest(input: SubmitPairingRequestInput): MeshResult<SubmittedPairingRequest> {
+    return call<unknown, SubmittedPairingRequest>(
       this.convex.mutation(api.pairingSessions.submitRequest, {
         codeHash: input.codeHash,
         device: defined({ ...input.device }),
       }),
-      undefined,
+      (data) => {
+        const parsed = SubmittedRequestSchema.safeParse(data);
+        return parsed.success ? parsed.data : null;
+      },
       "pairing request",
     );
   }
@@ -257,10 +272,14 @@ export class ConvexControlPlane implements IWorkspaceStore, IPairingPort {
     );
   }
 
-  approve(auth: DeviceAuth, input: ApprovePairingInput): MeshResult<void> {
-    return call<{ deviceId: string }, void>(
+  approve(auth: DeviceAuth, input: ApprovePairingInput): MeshResult<{ deviceId: string }> {
+    return call<unknown, { deviceId: string }>(
       this.convex.mutation(api.pairingSessions.approve, { ...authArgs(auth), ...input }),
-      () => undefined,
+      (data) => {
+        const parsed = ApprovedSchema.safeParse(data);
+        return parsed.success ? parsed.data : null;
+      },
+      "approval",
     );
   }
 

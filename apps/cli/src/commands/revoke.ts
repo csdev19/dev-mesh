@@ -1,7 +1,15 @@
 import { revokeDevice, rotateWorkspaceKey } from "@dev-mesh/application";
 import type { ParsedArgs } from "../args";
 import type { CliContext } from "../context";
-import { EXIT_OK, credentialStore, hasFlag, openSession, reportError, usageError } from "./common";
+import {
+  EXIT_OK,
+  credentialStore,
+  hasFlag,
+  openSession,
+  reportError,
+  trustStore,
+  usageError,
+} from "./common";
 
 /** `dev-mesh revoke <deviceId> [--rotate]`: owner-only; `--rotate` also rotates the workspace key. */
 export async function revokeCommand(args: ParsedArgs, ctx: CliContext): Promise<number> {
@@ -24,10 +32,15 @@ export async function revokeCommand(args: ParsedArgs, ctx: CliContext): Promise<
     return EXIT_OK;
   }
   const rotated = await rotateWorkspaceKey(
-    { workspaces: plane, credentials: credentialStore(ctx) },
+    { workspaces: plane, credentials: credentialStore(ctx), trust: trustStore(ctx) },
     { credentials },
   );
-  if (rotated.error) return reportError(ctx, rotated.error);
+  if (rotated.error) {
+    ctx.io.err(
+      `Device ${deviceId} stays revoked, but the workspace key was NOT rotated; it still holds the old key.`,
+    );
+    return reportError(ctx, rotated.error);
+  }
   ctx.io.out(`Workspace key rotated to version ${String(rotated.data.keyVersion)}.`);
   return EXIT_OK;
 }

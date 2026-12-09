@@ -1,7 +1,7 @@
 import type { ParsedArgs } from "../args";
 import type { CliContext } from "../context";
-import { TrustCacheStore } from "../storage/trustCache";
-import { EXIT_OK, deviceAuth, openSession, reportError } from "./common";
+import type { TrustVerdict } from "../storage/trustCache";
+import { EXIT_OK, deviceAuth, openSession, reportError, trustStore } from "./common";
 
 /** `dev-mesh devices`: lists every device of the workspace, revoked ones included. */
 export async function devicesCommand(_args: ParsedArgs, ctx: CliContext): Promise<number> {
@@ -16,7 +16,7 @@ export async function devicesCommand(_args: ParsedArgs, ctx: CliContext): Promis
   ]);
   if (workspace.error) return reportError(ctx, workspace.error);
   if (devices.error) return reportError(ctx, devices.error);
-  const verdicts = await new TrustCacheStore(ctx.home).observe(devices.data, ctx.now());
+  const verdicts = await trustStore(ctx).classify(devices.data);
 
   ctx.io.out(
     `Workspace "${workspace.data.name}" (key version ${String(workspace.data.keyVersion)})`,
@@ -28,11 +28,7 @@ export async function devicesCommand(_args: ParsedArgs, ctx: CliContext): Promis
     device.role,
     device.platform,
     `v${String(device.keyVersion)}`,
-    device.revokedAt !== undefined
-      ? "revoked"
-      : verdicts[device.id] === "key-changed"
-        ? "KEYS CHANGED"
-        : "active",
+    statusOf(device, verdicts[device.id], credentials.deviceId),
   ]);
   const widths = rows.reduce<number[]>(
     (acc, row) => row.map((cell, i) => Math.max(acc[i] ?? 0, cell.length)),
@@ -47,10 +43,33 @@ export async function devicesCommand(_args: ParsedArgs, ctx: CliContext): Promis
     );
   }
   ctx.io.out("(* = this device)");
+  if (rows.some((row) => row[6] === "unverified")) {
+    ctx.io.out(
+      "unverified: this machine never confirmed that device's keys through a pairing. " +
+        "A rotation is refused while one is active; revoke it, or pair it from this machine.",
+    );
+  }
+  if (rows.some((row) => row[6] === "KEYS CHANGED")) {
+    ctx.io.out(
+      "KEYS CHANGED: the control plane reports different keys than the ones verified at pairing. " +
+        "Do not trust that device; revoke it.",
+    );
+  }
 
   const pending = await plane.getPendingWorkspaceKey(auth);
   if (pending.error === null && pending.data !== null) {
     ctx.io.out("A rotated workspace key is waiting for this device: run `dev-mesh sync-key`.");
   }
   return EXIT_OK;
+}
+
+function statusOf(
+  device: { id: string; revokedAt?: number | undefined },
+  verdict: TrustVerdict | undefined,
+  selfId: string,
+): string {
+  if (device.revokedAt !== undefined) return "revoked";
+  if (device.id === selfId) return "active";
+  if (verdict === "key-changed") return "KEYS CHANGED";
+  return verdict === "verified" ? "active" : "unverified";
 }

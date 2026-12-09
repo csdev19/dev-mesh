@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { LocalCredentials } from "@dev-mesh/domain/schemas";
-import { FileCredentialStore, credentialsPath } from "../src/storage/credentials";
+import { FileCredentialStore, credentialsPath, writePrivateFile } from "../src/storage/credentials";
 import { TrustCacheStore } from "../src/storage/trustCache";
 
 const credentials: LocalCredentials = {
@@ -107,18 +107,43 @@ describe("FileCredentialStore", () => {
 
 describe("TrustCacheStore", () => {
   const device = { id: "d1", name: "laptop", signPublicKey: "a", exchangePublicKey: "b" };
+  const pinned = {
+    deviceId: "d1",
+    name: "laptop",
+    role: "runner" as const,
+    signPublicKey: "a",
+    exchangePublicKey: "b",
+  };
 
-  it("pins on first sight and flags changed keys, in a 0600 file", async () => {
+  it("never pins on its own: unseen devices stay unverified", async () => {
     const store = new TrustCacheStore(home);
-    expect(await store.observe([device], 1)).toEqual({ d1: "new" });
+    expect(await store.classify([device])).toEqual({ d1: "unverified" });
+    expect(await store.get("d1")).toBeNull();
+  });
+
+  it("pins explicitly, in a 0600 file, and flags changed keys without re-pinning", async () => {
+    const store = new TrustCacheStore(home, () => 7);
+    await store.pin(pinned);
     expect(mode(store.path)).toBe(0o600);
-    expect(await store.observe([device], 2)).toEqual({ d1: "known" });
-    expect(await store.observe([{ ...device, signPublicKey: "z" }], 3)).toEqual({
+    expect(await store.get("d1")).toEqual(pinned);
+    expect(await store.classify([device])).toEqual({ d1: "verified" });
+    expect(await store.classify([{ ...device, signPublicKey: "z" }])).toEqual({
       d1: "key-changed",
     });
-    // A changed key is not re-pinned silently.
-    expect(await store.observe([{ ...device, signPublicKey: "z" }], 4)).toEqual({
+    expect(await store.classify([{ ...device, exchangePublicKey: undefined }])).toEqual({
       d1: "key-changed",
     });
+    // Classification is read-only: the pin is untouched.
+    expect(await store.get("d1")).toEqual(pinned);
+  });
+
+  it("ignores a version 1 trust-on-first-use file", async () => {
+    const store = new TrustCacheStore(home);
+    writePrivateFile(
+      store.path,
+      JSON.stringify({ version: 1, devices: { d1: { ...device, firstSeenAt: 1 } } }),
+    );
+    expect(await store.get("d1")).toBeNull();
+    expect(await store.classify([device])).toEqual({ d1: "unverified" });
   });
 });
