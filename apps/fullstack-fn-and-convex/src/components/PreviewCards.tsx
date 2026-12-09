@@ -57,6 +57,13 @@ const styles = stylex.create({
     color: "var(--muted-foreground)",
     fontFamily: tokens.fontMono,
   },
+  linkHost: {
+    margin: 0,
+    fontFamily: tokens.fontMono,
+    fontSize: tokens.fontSizeBody,
+    fontWeight: tokens.fontWeightSemibold,
+    overflowWrap: "anywhere",
+  },
   dot: { width: "8px", height: "8px", flexShrink: 0, borderRadius: "50%" },
   dotOnline: { backgroundColor: "oklch(72% 0.17 150)" },
   dotOffline: { backgroundColor: "var(--muted-foreground)" },
@@ -92,14 +99,22 @@ export function PreviewCard({ card }: { readonly card: PreviewCardView }) {
         <span>seen {card.lastSeenLabel}</span>
       </div>
       {card.href !== null ? (
-        <div>
-          <Button
-            size="sm"
-            render={<a href={card.href} target="_blank" rel="noopener noreferrer" />}
-          >
-            Open preview
-          </Button>
-        </div>
+        <>
+          <p data-testid="preview-host" {...stylex.props(styles.linkHost)}>
+            {card.linkHost}
+          </p>
+          <p {...stylex.props(styles.muted)}>
+            External link — opens a page served by {card.linkHost}
+          </p>
+          <div>
+            <Button
+              size="sm"
+              render={<a href={card.href} target="_blank" rel="noopener noreferrer" />}
+            >
+              Open preview
+            </Button>
+          </div>
+        </>
       ) : (
         <p {...stylex.props(styles.muted)}>
           This preview published a link that is not a valid https address, so it is not shown.

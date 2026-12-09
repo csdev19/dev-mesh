@@ -289,8 +289,9 @@ describe("TerminalDrawer", () => {
     // Keys are inert while reconnecting.
     expect(screen.getByRole("button", { name: "Escape" })).toBeDisabled();
 
+    // The link dropped right after attaching: backoff is 1 s +-25% jitter.
     await act(async () => {
-      await clock.advance(1_000);
+      await clock.advance(2_000);
     });
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Attached."), {
       timeout: 4000,

@@ -27,6 +27,38 @@ describe("PreviewCards", () => {
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
   });
 
+  it.each([
+    [
+      "tailscale_serve",
+      "https://goodspeed.tail1234.ts.net:8443/app",
+      "goodspeed.tail1234.ts.net:8443",
+    ],
+    ["e2ee_relay", "https://preview.example.com/app", "preview.example.com"],
+  ] as const)(
+    "shows the full host of a %s link and an external-link hint",
+    (transport, url, host) => {
+      render(
+        <PreviewCards
+          cards={cardsFor([makePreview({ transport, httpsUrl: url, updatedAt: NOW })])}
+        />,
+      );
+      expect(screen.getByTestId("preview-host")).toHaveTextContent(host);
+      expect(
+        screen.getByText(`External link — opens a page served by ${host}`),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it("shows no host line or hint when the card has no link", () => {
+    render(
+      <PreviewCards
+        cards={cardsFor([makePreview({ httpsUrl: "http://evil.example.com", updatedAt: NOW })])}
+      />,
+    );
+    expect(screen.queryByTestId("preview-host")).not.toBeInTheDocument();
+    expect(screen.queryByText(/External link/)).not.toBeInTheDocument();
+  });
+
   it("renders a card without any link when the published URL is not https", () => {
     render(
       <PreviewCards

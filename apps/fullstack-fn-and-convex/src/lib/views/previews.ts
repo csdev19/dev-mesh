@@ -32,6 +32,8 @@ export interface PreviewCardView {
   readonly transportLabel: string;
   /** Validated `https:` URL, or `null` when the row's URL fails the client-side check. */
   readonly href: string | null;
+  /** Full host (and port) of `href`, for showing where the link really goes; `null` without a link. */
+  readonly linkHost: string | null;
   readonly updatedAt: number;
   readonly lastSeenLabel: string;
 }
@@ -55,6 +57,7 @@ export function buildPreviewCards(input: BuildPreviewCardsInput): PreviewCardVie
     const device = devices.get(preview.deviceId);
     if (device === undefined || device.revokedAt !== undefined) continue;
     if (!preview.active || !isDirectoryRowFresh(preview.updatedAt, input.now)) continue;
+    const href = safePreviewUrl(preview.httpsUrl, preview.transport);
     cards.push({
       id: preview.id,
       deviceId: preview.deviceId,
@@ -65,7 +68,8 @@ export function buildPreviewCards(input: BuildPreviewCardsInput): PreviewCardVie
       projectTag: preview.projectTag,
       transport: preview.transport,
       transportLabel: TRANSPORT_LABEL[preview.transport],
-      href: safePreviewUrl(preview.httpsUrl, preview.transport),
+      href,
+      linkHost: href === null ? null : new URL(href).host,
       updatedAt: preview.updatedAt,
       lastSeenLabel: formatLastSeen(preview.updatedAt, input.now),
     });

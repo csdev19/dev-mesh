@@ -169,6 +169,7 @@ describe("matchPreviewHref (Open Preview on localhost_url items)", () => {
     transport: "tailscale_serve",
     transportLabel: "Tailscale",
     href: "https://goodspeed.tail1234.ts.net",
+    linkHost: "goodspeed.tail1234.ts.net",
     updatedAt: NOW,
     lastSeenLabel: "now",
     ...over,
