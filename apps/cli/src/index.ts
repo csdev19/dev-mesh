@@ -6,6 +6,9 @@ import { parseArgs } from "./args";
 import { actionsCommand } from "./commands/actions";
 import { approveCommand } from "./commands/approve";
 import { trustCommand } from "./commands/trust";
+import { exposeCommand } from "./commands/expose";
+import { sessionsCommand } from "./commands/sessions";
+import { unexposeCommand } from "./commands/unexpose";
 import { devicesCommand } from "./commands/devices";
 import { EXIT_FAILURE, EXIT_OK, EXIT_USAGE } from "./commands/common";
 import { clipCommand } from "./commands/clip";
@@ -104,6 +107,23 @@ export const CLI_COMMANDS: readonly CliCommandSpec[] = [
     description:
       "Trigger an approved action on another device (owner only); --wait shows the output",
   },
+  {
+    name: "expose",
+    usage: "expose <port> [--label <text>] [--tag <project>] [--path </name>] [--allow-privileged]",
+    description:
+      "Publish a local port at an https:// URL on your tailnet (Tailscale Serve, never Funnel) and list it in the web app",
+  },
+  {
+    name: "unexpose",
+    usage: "unexpose <port> | unexpose --all",
+    description: "Stop publishing an exposed port and remove it from the web app",
+  },
+  {
+    name: "sessions",
+    usage: "sessions [--local]",
+    description:
+      "List the tmux sessions and previews devices advertise; --local shows this machine's sessions and what the policy allows",
+  },
 ] as const;
 
 type Command = (
@@ -127,6 +147,9 @@ const HANDLERS: Readonly<Record<string, Command>> = {
   actions: actionsCommand,
   approve: approveCommand,
   run: runCommand,
+  expose: exposeCommand,
+  unexpose: unexposeCommand,
+  sessions: sessionsCommand,
 };
 
 /** Render usage and command summary text for the Dev Mesh CLI. */
