@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { CommandRunner, RunResult } from "../src/platform/process";
 import {
   TailscaleServe,
+  interpretServeStatus,
   interpretStatus,
   mountUrl,
   mountWssUrl,
@@ -99,7 +100,9 @@ describe("tailscale serve and teardown", () => {
     expect(
       await ts.serve({ httpsPort: 8443, path: "/" }, { host: "127.0.0.1", port: 3000 }),
     ).toEqual({ ok: true });
-    expect(r.calls[0]?.args).toEqual([
+    // The current serve config is read first, then the mount is created.
+    expect(r.calls[0]?.args).toEqual(["serve", "status", "--json"]);
+    expect(r.calls[1]?.args).toEqual([
       "serve",
       "--yes",
       "--bg",
@@ -108,11 +111,84 @@ describe("tailscale serve and teardown", () => {
     ]);
   });
 
+  describe("never replaces a handler it does not own", () => {
+    const occupied = (proxy: string) =>
+      JSON.stringify({
+        Web: { [`${DNS}:443`]: { Handlers: { "/": { Proxy: proxy }, "/other": { Text: "x" } } } },
+      });
+    const mount = { httpsPort: 443, path: "/" };
+    const target = { host: "127.0.0.1" as const, port: 3000 };
+
+    it("refuses a mount held by a foreign proxy and runs no serve command", async () => {
+      const r = runner((args) =>
+        args[1] === "status" ? ok(occupied("http://127.0.0.1:9")) : ok(),
+      );
+      const result = await new TailscaleServe(r).serve(mount, target);
+      expect(result).toMatchObject({ ok: false });
+      expect((result as { message: string }).message).toContain("did not start");
+      expect(r.calls.map((c) => c.args[1])).toEqual(["status"]);
+    });
+
+    it("refuses a mount held by a non-proxy handler", async () => {
+      const r = runner((args) =>
+        args[1] === "status"
+          ? ok(JSON.stringify({ Web: { [`${DNS}:443`]: { Handlers: { "/": { Path: "/srv" } } } } }))
+          : ok(),
+      );
+      expect(await new TailscaleServe(r).serve(mount, target)).toMatchObject({ ok: false });
+      expect(r.calls).toHaveLength(1);
+    });
+
+    it("accepts the same target and recorded targets, and a free path of an occupied port", async () => {
+      const same = runner((args) =>
+        args[1] === "status" ? ok(occupied("http://127.0.0.1:3000/")) : ok(),
+      );
+      expect(await new TailscaleServe(same).serve(mount, target)).toEqual({ ok: true });
+
+      const recorded = runner((args) =>
+        args[1] === "status" ? ok(occupied("http://127.0.0.1:41")) : ok(),
+      );
+      expect(
+        await new TailscaleServe(recorded).serve(mount, target, {
+          ownedTargets: ["http://127.0.0.1:41"],
+        }),
+      ).toEqual({ ok: true });
+
+      const freePath = runner((args) =>
+        args[1] === "status" ? ok(occupied("http://127.0.0.1:9")) : ok(),
+      );
+      expect(
+        await new TailscaleServe(freePath).serve({ httpsPort: 443, path: "/mesh-pty" }, target),
+      ).toEqual({ ok: true });
+    });
+
+    it("treats an empty serve config as free and an unreadable one as unsafe", async () => {
+      const empty = runner((args) => (args[1] === "status" ? ok("") : ok()));
+      expect(await new TailscaleServe(empty).serve(mount, target)).toEqual({ ok: true });
+      for (const status of [ok("{{{"), ok("[]"), fail("boom")]) {
+        const r = runner((args) => (args[1] === "status" ? status : ok()));
+        expect(await new TailscaleServe(r).serve(mount, target)).toMatchObject({ ok: false });
+        expect(r.calls).toHaveLength(1);
+      }
+    });
+
+    it("reads Handlers of the right HTTPS port only", () => {
+      const json = JSON.stringify({
+        Web: { [`${DNS}:8443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:1" } } } },
+      });
+      expect(interpretServeStatus(json, { httpsPort: 443, path: "/" })).toEqual({ kind: "free" });
+      expect(interpretServeStatus(json, { httpsPort: 8443, path: "/" })).toEqual({
+        kind: "handler",
+        proxy: "http://127.0.0.1:1",
+      });
+    });
+  });
+
   it("mounts the PTY bridge under a path, over IPv6 loopback when that is where the app is", async () => {
     const r = runner(() => ok());
     const ts = new TailscaleServe({ ...r, binary: "/opt/tailscale" });
     await ts.serve({ httpsPort: 443, path: "/mesh-pty" }, { host: "::1", port: 47821 });
-    expect(r.calls[0]).toEqual({
+    expect(r.calls[1]).toEqual({
       command: "/opt/tailscale",
       args: ["serve", "--yes", "--bg", "--https=443", "--set-path=/mesh-pty", "http://[::1]:47821"],
     });

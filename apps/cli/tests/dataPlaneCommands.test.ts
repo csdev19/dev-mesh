@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -30,6 +30,8 @@ interface World {
   httpsEnabled: boolean;
   tmuxSessions: string[];
   serveFails: boolean;
+  /** What `tailscale serve status --json` answers. */
+  serveStatus: string;
 }
 
 function fakeRuntime(world: World): Partial<DataPlaneRuntime> {
@@ -44,6 +46,8 @@ function fakeRuntime(world: World): Partial<DataPlaneRuntime> {
             : JSON.stringify({ ...JSON.parse(STATUS), CertDomains: [] }),
         };
       }
+      if (args[0] === "serve" && args[1] === "status")
+        return { ok: true, stdout: world.serveStatus };
       if (args[0] === "serve" && args.at(-1) !== "off" && world.serveFails) {
         return { ok: false, missing: false, stdout: "", code: 1, stderr: "boom" };
       }
@@ -107,7 +111,9 @@ async function sessionRows() {
 }
 const offCalls = () => world.tailscale.filter((args) => args.at(-1) === "off");
 const serveCalls = () =>
-  world.tailscale.filter((args) => args[0] === "serve" && args.at(-1) !== "off");
+  world.tailscale.filter(
+    (args) => args[0] === "serve" && args[1] !== "status" && args.at(-1) !== "off",
+  );
 
 beforeEach(async () => {
   t = newBackend();
@@ -121,6 +127,7 @@ beforeEach(async () => {
     httpsEnabled: true,
     tmuxSessions: ["dev-main", "private"],
     serveFails: false,
+    serveStatus: "{}",
   };
   runner.dataPlane = fakeRuntime(world);
   owner.dataPlane = fakeRuntime(world);
@@ -249,9 +256,58 @@ describe("dev-mesh expose", () => {
     const stateFile = join(runner.home, ".dev-mesh", "exposed.json");
     const state = JSON.parse(readFileSync(stateFile, "utf8"));
     state.exposures["3000"].pid = 1; // init: always alive
+    delete state.exposures["3000"].pidStamp; // a stamp of another process would make it stale
     writeFileSync(stateFile, JSON.stringify(state), { mode: 0o600 });
     expect(await again.run("expose", "3000")).toBe(1);
     expect(again.stderr.join("\n")).toContain("already exposed");
+    entry.stop.abort();
+  });
+
+  it("refuses to replace a tailscale serve handler that Dev Mesh did not create", async () => {
+    world.serveStatus = JSON.stringify({
+      Web: { [`${DNS}:443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:9999" } } } },
+    });
+    expect(await runner.run("expose", "3000")).toBe(1);
+    expect(runner.stderr.join("\n")).toContain("did not start");
+    expect(serveCalls()).toEqual([]);
+    expect(await previewRows()).toEqual([]);
+  });
+
+  it("refuses when `tailscale serve status` cannot be read", async () => {
+    world.serveStatus = "not json";
+    expect(await runner.run("expose", "3000")).toBe(1);
+    expect(runner.stderr.join("\n")).toContain("not safe to mount");
+    expect(serveCalls()).toEqual([]);
+  });
+
+  it("takes over a mount that exposed.json records for the same port (crashed expose)", async () => {
+    const stateFile = join(runner.home, ".dev-mesh", "exposed.json");
+    mkdirSync(join(runner.home, ".dev-mesh"), { recursive: true });
+    writeFileSync(
+      stateFile,
+      JSON.stringify({
+        version: 1,
+        exposures: {
+          "3000": {
+            port: 3000,
+            host: "127.0.0.1",
+            httpsPort: 443,
+            path: "/",
+            label: "old",
+            url: `https://${DNS}/`,
+            pid: 2_000_000_000, // not alive
+            startedAt: 1,
+          },
+        },
+      }),
+      { mode: 0o600 },
+    );
+    world.serveStatus = JSON.stringify({
+      Web: { [`${DNS}:443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:3000" } } } },
+    });
+    const entry = background(runner, "expose", "3000");
+    await waitUntil(() => runner.output.includes("Exposed"), "exposed");
+    expect(serveCalls()).toHaveLength(1);
     entry.stop.abort();
   });
 

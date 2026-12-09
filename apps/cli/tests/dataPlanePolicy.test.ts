@@ -64,6 +64,14 @@ describe("dataPlane policy schema", () => {
     expect(parse({ relayUrl: "https://relay.example/?x=1" })).toBe(false);
     expect(parse({ relayUrl: "wss://relay.example" })).toBe(true);
   });
+
+  it("is strict: an unknown key invalidates the whole section", () => {
+    const parse = (value: unknown) => DataPlanePolicySchema.safeParse(value).success;
+    expect(parse({ enabled: true, allowPty: true })).toBe(true);
+    // A typo of `allowedSessions` must not silently become "no restriction was set".
+    expect(parse({ enabled: true, allowPty: true, allowedSession: ["dev-*"] })).toBe(false);
+    expect(parse({ somethingNew: 1 })).toBe(false);
+  });
 });
 
 describe("PolicyStore and the dataPlane section", () => {
@@ -101,6 +109,21 @@ describe("PolicyStore and the dataPlane section", () => {
     expect(broken.problem).toBeTruthy();
   });
 
+  it("disables the whole data plane on an unknown key, and names the key", async () => {
+    const dir = home();
+    writeFileSync(
+      file(dir),
+      JSON.stringify({
+        dataPlane: { enabled: true, allowPty: true, allowedSessions: ["a-*"], allowedSesions: [] },
+      }),
+      { mode: 0o600 },
+    );
+    const loaded = await new PolicyStore(dir).loadDataPlane();
+    expect(loaded.policy).toEqual(DEFAULT_DATA_PLANE_POLICY);
+    expect(loaded.policy.enabled).toBe(false);
+    expect(loaded.problem).toContain('unknown key "allowedSesions"');
+  });
+
   it("reads a valid section", async () => {
     const dir = home();
     writeFileSync(
@@ -118,6 +141,17 @@ describe("PolicyStore and the dataPlane section", () => {
     const loaded = await new PolicyStore(dir).loadDataPlane();
     expect(loaded.policy).toMatchObject({ enabled: true, allowPty: true, maxAttachedClients: 3 });
     expect(loaded.problem).toBeUndefined();
+  });
+
+  it("keeps even a section it cannot use, byte for byte, when `actions policy` saves", async () => {
+    const dir = home();
+    const store = new PolicyStore(dir);
+    const section = { enabled: true, allowPty: true, futureKnob: { a: 1 } };
+    writeFileSync(file(dir), JSON.stringify({ dataPlane: section }), { mode: 0o600 });
+    await store.save({ ...(await store.load()).policy, maxConcurrentRuns: 2 });
+    const raw = JSON.parse(readFileSync(file(dir), "utf8")) as Record<string, unknown>;
+    expect(raw.dataPlane).toEqual(section);
+    expect((await store.loadDataPlane()).policy.enabled).toBe(false);
   });
 
   it("keeps the dataPlane section when `actions policy` saves the rest", async () => {

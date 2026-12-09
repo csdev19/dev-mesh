@@ -168,6 +168,7 @@ export async function startDataPlane(deps: DataPlaneDaemonDeps): Promise<DataPla
   let lastPushAt = 0;
   let warnedNoTmux = false;
   let lastDropped = 0;
+  let lastProblem: string | undefined = loaded.problem;
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -180,6 +181,12 @@ export async function startDataPlane(deps: DataPlaneDaemonDeps): Promise<DataPla
       reloaded.problem === undefined
         ? { ...policy, ...liveFields(reloaded.policy) }
         : closed(policy);
+    if (reloaded.problem !== lastProblem) {
+      lastProblem = reloaded.problem;
+      if (lastProblem !== undefined) {
+        log.warn(`data plane: ${lastProblem} Nothing is attachable until it is fixed.`);
+      }
+    }
     const found = await discoverTmuxSessions(tmuxOptions);
     if (!found.ok) {
       if (!warnedNoTmux) log.warn("data plane: tmux is not installed; no session to advertise.");

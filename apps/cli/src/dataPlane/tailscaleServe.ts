@@ -1,4 +1,5 @@
 import type { CommandRunner } from "../platform/process";
+import { sanitizeInline } from "../sanitize";
 
 /**
  * Wrapper around the `tailscale` CLI for Route 1.
@@ -156,10 +157,28 @@ export class TailscaleServe {
     return interpretStatus(json);
   }
 
-  /** `tailscale serve --bg --https=<port> [--set-path=<path>] http://<host>:<port>`: tailnet only. */
+  /**
+   * Reads `tailscale serve status --json` and says what handler, if any,
+   * already sits on `mount`. `unknown` means the status could not be read.
+   */
+  async occupant(mount: ServeMount): Promise<MountOccupant> {
+    const result = await this.exec(["serve", "status", "--json"], 10_000);
+    if (!result.ok) return { kind: "unknown" };
+    return interpretServeStatus(result.stdout, mount);
+  }
+
+  /**
+   * `tailscale serve --bg --https=<port> [--set-path=<path>] http://<host>:<port>`: tailnet only.
+   *
+   * It never silently replaces a handler somebody else put on the same HTTPS
+   * port and path: the current status is read first, and the call is refused
+   * unless the mount is free or its handler proxies to the target itself or to
+   * one of `options.ownedTargets` (the proxy URLs Dev Mesh recorded for it).
+   */
   async serve(
     mount: ServeMount,
     target: { readonly host: LocalHost; readonly port: number },
+    options: { readonly ownedTargets?: readonly string[] } = {},
   ): Promise<ServeResult> {
     const invalid = validateMount(mount);
     if (invalid !== null) return { ok: false, message: invalid };
@@ -167,13 +186,32 @@ export class TailscaleServe {
       return { ok: false, message: "The local port must be between 1 and 65535." };
     }
     const host = target.host === "::1" ? "[::1]" : "127.0.0.1";
+    const occupant = await this.occupant(mount);
+    const where = `https port ${String(mount.httpsPort)} path ${mount.path}`;
+    if (occupant.kind === "unknown") {
+      return {
+        ok: false,
+        message: `could not read \`tailscale serve status --json\`, so it is not safe to mount ${where} (it might replace a handler that is not Dev Mesh's).`,
+      };
+    }
+    if (occupant.kind === "handler") {
+      const mine = [proxyUrl(host, target.port), ...(options.ownedTargets ?? [])].map(
+        normalizeProxy,
+      );
+      if (occupant.proxy === null || !mine.includes(normalizeProxy(occupant.proxy))) {
+        return {
+          ok: false,
+          message: `${where} is already served by something Dev Mesh did not start (${occupant.proxy === null ? "not a proxy handler" : sanitizeInline(occupant.proxy)}). Run \`tailscale serve status\`, remove it yourself or pick another path or port.`,
+        };
+      }
+    }
     const args = [
       "serve",
       "--yes",
       "--bg",
       `--https=${String(mount.httpsPort)}`,
       ...(mount.path === "/" ? [] : [`--set-path=${mount.path}`]),
-      `http://${host}:${String(target.port)}`,
+      proxyUrl(host, target.port),
     ];
     const result = await this.exec(args, 20_000);
     return result.ok
@@ -209,6 +247,53 @@ export class TailscaleServe {
     }
     return this.run(this.binary, args, { timeoutMs, captureStderr: true });
   }
+}
+
+export type MountOccupant =
+  | { readonly kind: "free" }
+  /** `proxy` is `null` for handlers that are not a reverse proxy (static path, text). */
+  | { readonly kind: "handler"; readonly proxy: string | null }
+  | { readonly kind: "unknown" };
+
+function proxyUrl(host: string, port: number): string {
+  return `http://${host}:${String(port)}`;
+}
+
+function normalizeProxy(url: string): string {
+  return url.trim().toLowerCase().replace(/\/+$/, "");
+}
+
+/**
+ * Finds the handler of `mount` in the JSON of `tailscale serve status --json`:
+ * `Web` is keyed `<dns name>:<https port>`, each with `Handlers` keyed by path.
+ * An empty answer (no serve config) means the mount is free; anything that is
+ * not the expected shape is `unknown`, never "free".
+ */
+export function interpretServeStatus(stdout: string, mount: ServeMount): MountOccupant {
+  const text = stdout.trim();
+  if (text === "") return { kind: "free" };
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    return { kind: "unknown" };
+  }
+  if (typeof json !== "object" || json === null || Array.isArray(json)) return { kind: "unknown" };
+  const web = (json as { Web?: unknown }).Web;
+  if (web === undefined || web === null) return { kind: "free" };
+  if (typeof web !== "object") return { kind: "unknown" };
+  for (const [key, site] of Object.entries(web)) {
+    const colon = key.lastIndexOf(":");
+    if (colon < 0 || Number(key.slice(colon + 1)) !== mount.httpsPort) continue;
+    const handlers = (site as { Handlers?: unknown } | null)?.Handlers;
+    if (handlers === undefined || handlers === null) continue;
+    if (typeof handlers !== "object") return { kind: "unknown" };
+    const handler = (handlers as Record<string, unknown>)[mount.path];
+    if (handler === undefined) continue;
+    const proxy = (handler as { Proxy?: unknown } | null)?.Proxy;
+    return { kind: "handler", proxy: typeof proxy === "string" ? proxy : null };
+  }
+  return { kind: "free" };
 }
 
 function failureText(result: { readonly missing: boolean; readonly code: number }): string {

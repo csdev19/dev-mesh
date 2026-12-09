@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { configDir, readPrivateFile, writePrivateFile } from "../storage/credentials";
@@ -14,6 +15,8 @@ const ExposureSchema = z.object({
   url: z.string(),
   /** The `dev-mesh expose` process that holds this exposure open. */
   pid: z.number().int().nonnegative(),
+  /** Best-effort identity of that process (see {@link processStamp}); guards against pid reuse. */
+  pidStamp: z.string().max(64).optional(),
   startedAt: z.number().int().nonnegative(),
 });
 export type Exposure = z.infer<typeof ExposureSchema>;
@@ -73,13 +76,41 @@ export class ExposeStore {
   }
 }
 
-/** Whether a process with this pid is alive (signal 0 probes without sending anything). */
-export function isProcessAlive(pid: number): boolean {
+/**
+ * A string that identifies one run of the process `pid` (its start time on Linux:
+ * field 22 of `/proc/<pid>/stat`, in clock ticks since boot). `null` where the
+ * platform offers no cheap way (macOS, Windows): callers then fall back to the
+ * pid alone. Best effort, not a security boundary.
+ */
+export function processStamp(pid: number): string | null {
+  if (pid <= 0) return null;
+  try {
+    const stat = readFileSync(`/proc/${String(pid)}/stat`, "utf8");
+    // `comm` is in parentheses and may contain spaces or parentheses: split after the LAST ")".
+    const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    const startTime = fields[19];
+    return startTime !== undefined && /^\d+$/.test(startTime) ? startTime : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether the process that wrote an exposure is still alive. A bare pid can be
+ * reused by an unrelated process after a crash; when the record carries a
+ * `stamp` and the platform can produce one, a different stamp means the pid now
+ * belongs to somebody else, so the exposure is stale.
+ */
+export function isProcessAlive(pid: number, stamp?: string): boolean {
   if (pid <= 0) return false;
   try {
     process.kill(pid, 0);
-    return true;
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
+    if ((error as NodeJS.ErrnoException).code !== "EPERM") return false;
   }
+  if (stamp !== undefined) {
+    const current = processStamp(pid);
+    if (current !== null && current !== stamp) return false;
+  }
+  return true;
 }

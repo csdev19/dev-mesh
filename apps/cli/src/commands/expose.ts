@@ -2,7 +2,7 @@ import { hasUnsafeTextChars } from "@dev-mesh/domain/schemas";
 import { hasFlag, stringFlag, type ParsedArgs } from "../args";
 import type { CliContext } from "../context";
 import { BRIDGE_SERVE_PATH } from "../dataPlane/policy";
-import { ExposeStore, isProcessAlive, type Exposure } from "../dataPlane/exposeState";
+import { ExposeStore, isProcessAlive, processStamp, type Exposure } from "../dataPlane/exposeState";
 import { defaultDataPlaneRuntime, type DataPlaneRuntime } from "../dataPlane/runtime";
 import {
   SERVE_HTTPS_PORTS,
@@ -147,13 +147,13 @@ export async function exposeCommand(args: ParsedArgs, ctx: CliContext): Promise<
   const store = new ExposeStore(ctx.home);
   const others = (await store.all()).filter((e) => e.port !== port);
   const mine = await store.get(port);
-  if (mine !== undefined && mine.pid !== process.pid && isProcessAlive(mine.pid)) {
+  if (mine !== undefined && mine.pid !== process.pid && isProcessAlive(mine.pid, mine.pidStamp)) {
     ctx.io.err(
       `error: port ${String(port)} is already exposed by process ${String(mine.pid)}. Run \`dev-mesh unexpose ${String(port)}\` first.`,
     );
     return EXIT_FAILURE;
   }
-  const live = others.filter((e) => isProcessAlive(e.pid));
+  const live = others.filter((e) => isProcessAlive(e.pid, e.pidStamp));
   let mount: ServeMount;
   if (customPath !== undefined) {
     mount = { httpsPort: 443, path: customPath };
@@ -173,7 +173,12 @@ export async function exposeCommand(args: ParsedArgs, ctx: CliContext): Promise<
   }
   const url = mountUrl(probe.dnsName, mount);
 
-  const served = await tailscale.serve(mount, { host, port });
+  // Handlers recorded in exposed.json for this very mount are ours (a crashed `expose` leaves one
+  // behind); anything else on the mount belongs to someone else and `serve` refuses to replace it.
+  const ownedTargets = (await store.all())
+    .filter((e) => e.httpsPort === mount.httpsPort && e.path === mount.path)
+    .map((e) => `http://${e.host === "::1" ? "[::1]" : e.host}:${String(e.port)}`);
+  const served = await tailscale.serve(mount, { host, port }, { ownedTargets });
   if (!served.ok) {
     ctx.io.err(`error: ${served.message}`);
     return EXIT_FAILURE;
@@ -200,6 +205,9 @@ export async function exposeCommand(args: ParsedArgs, ctx: CliContext): Promise<
     ...(tag !== undefined ? { projectTag: tag } : {}),
     url,
     pid: process.pid,
+    ...(processStamp(process.pid) !== null
+      ? { pidStamp: processStamp(process.pid) as string }
+      : {}),
     startedAt: ctx.now(),
   };
   await store.put(exposure);

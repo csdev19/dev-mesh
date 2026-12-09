@@ -43,7 +43,7 @@ export async function unexposeCommand(args: ParsedArgs, ctx: CliContext): Promis
     await store.remove(exposure.port);
     const ok = await teardownExposure(exposure, { plane: session.plane, auth, tailscale, store });
     const holder =
-      exposure.pid !== process.pid && isProcessAlive(exposure.pid)
+      exposure.pid !== process.pid && isProcessAlive(exposure.pid, exposure.pidStamp)
         ? ` (process ${String(exposure.pid)} will exit)`
         : "";
     if (ok) {

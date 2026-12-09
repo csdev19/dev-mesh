@@ -14,6 +14,7 @@ import {
   DataPlanePolicySchema,
   type DataPlanePolicy,
 } from "../dataPlane/policy";
+import { sanitizeInline } from "../sanitize";
 import { configDir, readPrivateFile, writePrivateFile } from "./credentials";
 
 export const POLICY_FILE_NAME = "policy.json";
@@ -84,7 +85,7 @@ export class PolicyStore {
       : {
           policy: DEFAULT_DATA_PLANE_POLICY,
           problem: `${this.path} has an invalid "dataPlane" section: ${parsed.error.issues
-            .map((i) => `${i.path.join(".")} ${i.message}`)
+            .map(describeIssue)
             .join("; ")}`,
         };
   }
@@ -340,6 +341,13 @@ export function toApproved(entry: LocalActionEntry): LocalApprovedAction {
     approvalStatus: "approved",
     definition: entry.definition,
   };
+}
+
+function describeIssue(issue: z.core.$ZodIssue): string {
+  if (issue.code === "unrecognized_keys") {
+    return `unknown key ${issue.keys.map((key) => `"${sanitizeInline(key)}"`).join(", ")} (typo? the whole section is ignored until it is fixed)`;
+  }
+  return `${issue.path.join(".")} ${issue.message}`.trim();
 }
 
 function errorText(error: unknown): string {
