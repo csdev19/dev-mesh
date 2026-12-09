@@ -1,5 +1,6 @@
 import type { MeshError } from "../errors/meshErrors";
 import type { CreateDeviceInput, Device, DeviceRole, LocalCredentials } from "../schemas/device";
+import type { InboxItemRecord, InboxKind, TelemetrySnapshot } from "../schemas/inbox";
 import type { PairingStatus, PendingDevice } from "../schemas/pairing";
 import type { Result } from "../types/result";
 
@@ -156,4 +157,51 @@ export interface PinnedDevice {
 export interface ITrustStore {
   get(deviceId: string): Promise<PinnedDevice | null>;
   pin(device: PinnedDevice): Promise<void>;
+}
+
+export interface SendInboxItemInput {
+  /** Optional client-chosen id, so a retried send stays idempotent. */
+  readonly itemId?: string | undefined;
+  /** Base64url AES-256-GCM ciphertext of the {@link InboxPayload}. */
+  readonly ciphertext: string;
+  readonly nonce: string;
+  readonly keyVersion: number;
+  /** The only plaintext classification metadata. */
+  readonly kind: InboxKind;
+  readonly sourceDeviceId?: string | undefined;
+  /** Epoch ms; the control plane schedules the unpinned deletion. */
+  readonly expiresAt?: number | undefined;
+}
+
+export interface SentInboxItem {
+  readonly id: string;
+  readonly expiresAt?: number | undefined;
+}
+
+export interface ListInboxItemsInput {
+  readonly cursor?: string | undefined;
+  /** At most 50. */
+  readonly limit?: number | undefined;
+}
+
+export interface InboxPage {
+  /** Newest first. */
+  readonly items: readonly InboxItemRecord[];
+  readonly nextCursor?: string | undefined;
+}
+
+/** Mesh Inbox (`inboxItems.*`). Items are opaque ciphertext to the control plane. */
+export interface IInboxPort {
+  /** Any non-revoked device, including `guest`. */
+  send(auth: DeviceAuth, input: SendInboxItemInput): MeshResult<SentInboxItem>;
+  list(auth: DeviceAuth, input?: ListInboxItemsInput): MeshResult<InboxPage>;
+  /** Owner or the source device. */
+  togglePin(auth: DeviceAuth, itemId: string): MeshResult<void>;
+  /** Owner or the source device. */
+  remove(auth: DeviceAuth, itemId: string): MeshResult<void>;
+}
+
+/** Host telemetry (`devices.updateTelemetry`). Owner and runner only. */
+export interface ITelemetryPort {
+  updateTelemetry(auth: DeviceAuth, telemetry: TelemetrySnapshot): MeshResult<void>;
 }

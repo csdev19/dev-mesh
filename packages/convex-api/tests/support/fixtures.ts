@@ -88,3 +88,36 @@ export async function approve(
     issuedTokenHash: joined.tokenHash,
   });
 }
+
+/** Pairs a device with `role` through the real pairing flow and returns its credentials. */
+export async function pairDevice(
+  t: Backend,
+  owner: Ctx,
+  role: "owner" | "runner" | "guest",
+  label: string,
+): Promise<Ctx> {
+  const joined = await openAndJoin(t, owner, label);
+  const approved = await approve(t, owner, joined, role);
+  if (approved.error !== null) throw new Error(approved.error.message);
+  // An unacknowledged claim is purged and its device revoked after 60 s.
+  const acked = await t.mutation(api.pairingSessions.ackClaim, {
+    sessionId: joined.sessionId,
+    codeHash: joined.codeHash,
+  });
+  if (acked.error !== null) throw new Error(acked.error.message);
+  return {
+    workspaceId: owner.workspaceId,
+    tokenHash: joined.tokenHash,
+    deviceId: approved.data.deviceId,
+  };
+}
+
+/** A syntactically valid encrypted payload (the server never decrypts). */
+export function sealedPayload(seed = "item") {
+  return {
+    ciphertext: `Y2lwaGVy${seed.replace(/[^A-Za-z0-9_-]/g, "")}`,
+    nonce: "bm9uY2Utbm9uY2U1".slice(0, 16),
+    keyVersion: 1,
+    kind: "note" as const,
+  };
+}

@@ -10,13 +10,17 @@
 
 import type * as categories from "../categories.js";
 import type * as devices from "../devices.js";
+import type * as inboxItems from "../inboxItems.js";
 import type * as lib_auth from "../lib/auth.js";
 import type * as lib_errors from "../lib/errors.js";
+import type * as lib_inboxRules from "../lib/inboxRules.js";
 import type * as lib_pairingRules from "../lib/pairingRules.js";
 import type * as lib_rateLimits from "../lib/rateLimits.js";
+import type * as lib_telemetryRules from "../lib/telemetryRules.js";
 import type * as lib_validation from "../lib/validation.js";
 import type * as lib_views from "../lib/views.js";
 import type * as pairingSessions from "../pairingSessions.js";
+import type * as presence from "../presence.js";
 import type * as todos from "../todos.js";
 import type * as workspaces from "../workspaces.js";
 
@@ -29,13 +33,17 @@ import type {
 declare const fullApi: ApiFromModules<{
   categories: typeof categories;
   devices: typeof devices;
+  inboxItems: typeof inboxItems;
   "lib/auth": typeof lib_auth;
   "lib/errors": typeof lib_errors;
+  "lib/inboxRules": typeof lib_inboxRules;
   "lib/pairingRules": typeof lib_pairingRules;
   "lib/rateLimits": typeof lib_rateLimits;
+  "lib/telemetryRules": typeof lib_telemetryRules;
   "lib/validation": typeof lib_validation;
   "lib/views": typeof lib_views;
   pairingSessions: typeof pairingSessions;
+  presence: typeof presence;
   todos: typeof todos;
   workspaces: typeof workspaces;
 }>;
@@ -68,4 +76,5 @@ export declare const internal: FilterApi<
 
 export declare const components: {
   rateLimiter: import("@convex-dev/rate-limiter/_generated/component.js").ComponentApi<"rateLimiter">;
+  presence: import("@convex-dev/presence/_generated/component.js").ComponentApi<"presence">;
 };

@@ -5,24 +5,33 @@ import type {
   CreateWorkspaceInput,
   CreateWorkspaceOutput,
   DeviceAuth,
+  IInboxPort,
   IPairingPort,
+  ITelemetryPort,
   IWorkspaceStore,
+  InboxPage,
+  ListInboxItemsInput,
   MeshResult,
   OpenPairingInput,
   OpenedPairing,
   PairingSessionView,
   SealedKeyForDevice,
+  SendInboxItemInput,
+  SentInboxItem,
   SubmitPairingRequestInput,
   SubmittedPairingRequest,
   WorkspaceRecord,
 } from "@dev-mesh/domain/repositories";
 import {
   DeviceSchema,
+  InboxItemRecordSchema,
   PairingStatusSchema,
   PendingDeviceSchema,
   type Device,
+  type InboxItemRecord,
   type PairingStatus,
   type PendingDevice,
+  type TelemetrySnapshot,
 } from "@dev-mesh/domain/schemas";
 import { z } from "zod";
 import type { ConvexLike } from "./convexClient";
@@ -36,6 +45,35 @@ const SubmittedRequestSchema = z.object({
   }),
 });
 const ApprovedSchema = z.object({ deviceId: z.string().min(1) });
+const SentItemSchema = z.object({ id: z.string().min(1), expiresAt: z.number().optional() });
+const InboxPageSchema = z.object({
+  items: z.array(z.unknown()),
+  nextCursor: z.string().optional(),
+});
+const SessionTokenSchema = z.object({ sessionToken: z.string().min(1) });
+const PresenceEntrySchema = z.object({
+  deviceId: z.string().min(1),
+  online: z.boolean(),
+  lastDisconnected: z.number(),
+});
+const DeviceTelemetryViewSchema = z.object({
+  id: z.string().min(1),
+  telemetry: z
+    .object({
+      cpuPct: z.number(),
+      memPct: z.number(),
+      gpuAvailable: z.boolean(),
+      gpuUtilPct: z.number().optional(),
+      activeRuns: z.number(),
+      updatedAt: z.number(),
+    })
+    .optional(),
+});
+
+/** Presence of one device, as `presence.list` reports it. */
+export type PresenceEntry = z.infer<typeof PresenceEntrySchema>;
+/** The last telemetry snapshot a device stored, as `devices.list` reports it. */
+export type StoredTelemetry = NonNullable<z.infer<typeof DeviceTelemetryViewSchema>["telemetry"]>;
 
 const query = (name: string) => makeFunctionReference<"query">(name);
 const mutation = (name: string) => makeFunctionReference<"mutation">(name);
@@ -52,6 +90,18 @@ const api = {
     revoke: mutation("devices:revoke"),
     updateKeyVersion: mutation("devices:updateKeyVersion"),
     getMyEncryptedKey: query("devices:getMyEncryptedKey"),
+    updateTelemetry: mutation("devices:updateTelemetry"),
+  },
+  inboxItems: {
+    send: mutation("inboxItems:send"),
+    list: query("inboxItems:list"),
+    togglePin: mutation("inboxItems:togglePin"),
+    remove: mutation("inboxItems:remove"),
+  },
+  presence: {
+    heartbeat: mutation("presence:heartbeat"),
+    list: query("presence:list"),
+    disconnect: mutation("presence:disconnect"),
   },
   pairingSessions: {
     open: mutation("pairingSessions:open"),
@@ -133,7 +183,9 @@ export interface ConvexControlPlaneOptions {
  * Implements the application ports on top of the `convex-api` functions.
  * Contains no business rules: it translates arguments and envelopes only.
  */
-export class ConvexControlPlane implements IWorkspaceStore, IPairingPort {
+export class ConvexControlPlane
+  implements IWorkspaceStore, IPairingPort, IInboxPort, ITelemetryPort
+{
   constructor(
     private readonly convex: ConvexLike,
     private readonly options: ConvexControlPlaneOptions = {},
@@ -302,6 +354,150 @@ export class ConvexControlPlane implements IWorkspaceStore, IPairingPort {
     return call<null, void>(
       this.convex.mutation(api.pairingSessions.ackClaim, { sessionId, codeHash }),
       () => undefined,
+    );
+  }
+
+  // -- IInboxPort ------------------------------------------------------------
+
+  send(auth: DeviceAuth, input: SendInboxItemInput): MeshResult<SentInboxItem> {
+    return call<unknown, SentInboxItem>(
+      this.convex.mutation(
+        api.inboxItems.send,
+        defined({
+          ...authArgs(auth),
+          itemId: input.itemId,
+          ciphertext: input.ciphertext,
+          nonce: input.nonce,
+          keyVersion: input.keyVersion,
+          kind: input.kind,
+          sourceDeviceId: input.sourceDeviceId,
+          expiresAt: input.expiresAt,
+        }),
+      ),
+      (data) => {
+        const parsed = SentItemSchema.safeParse(data);
+        return parsed.success ? parsed.data : null;
+      },
+      "inbox item",
+    );
+  }
+
+  list(auth: DeviceAuth, input: ListInboxItemsInput = {}): MeshResult<InboxPage> {
+    return call<unknown, InboxPage>(
+      this.convex.query(
+        api.inboxItems.list,
+        defined({ ...authArgs(auth), cursor: input.cursor, limit: input.limit }),
+      ),
+      (data) => {
+        const page = InboxPageSchema.safeParse(data);
+        if (!page.success) return null;
+        const items: InboxItemRecord[] = [];
+        for (const raw of page.data.items) {
+          const item = InboxItemRecordSchema.safeParse(raw);
+          if (!item.success) return null;
+          items.push(item.data);
+        }
+        return { items, nextCursor: page.data.nextCursor };
+      },
+      "inbox page",
+    );
+  }
+
+  togglePin(auth: DeviceAuth, itemId: string): MeshResult<void> {
+    return call<unknown, void>(
+      this.convex.mutation(api.inboxItems.togglePin, { ...authArgs(auth), itemId }),
+      () => undefined,
+    );
+  }
+
+  remove(auth: DeviceAuth, itemId: string): MeshResult<void> {
+    return call<null, void>(
+      this.convex.mutation(api.inboxItems.remove, { ...authArgs(auth), itemId }),
+      () => undefined,
+    );
+  }
+
+  // -- ITelemetryPort --------------------------------------------------------
+
+  /**
+   * The domain snapshot says `gpu: { available, utilPct? }`; `devices.updateTelemetry`
+   * says the mere presence of `gpu` means available. So `gpu` is sent only when available.
+   */
+  updateTelemetry(auth: DeviceAuth, telemetry: TelemetrySnapshot): MeshResult<void> {
+    return call<unknown, void>(
+      this.convex.mutation(api.devices.updateTelemetry, {
+        ...authArgs(auth),
+        telemetry: defined({
+          cpuPct: telemetry.cpuPct,
+          memPct: telemetry.memPct,
+          gpu:
+            telemetry.gpu?.available === true
+              ? defined({ utilPct: telemetry.gpu.utilPct })
+              : undefined,
+          tailscaleHost: telemetry.tailscaleHost,
+          activeRuns: telemetry.activeRuns,
+        }),
+      }),
+      () => undefined,
+    );
+  }
+
+  // -- Presence and status (not part of the use-case ports) ------------------
+
+  /** Keepalive for one session; resolves to the token that {@link disconnectPresence} needs. */
+  heartbeat(
+    auth: DeviceAuth,
+    sessionId: string,
+    intervalMs: number,
+  ): MeshResult<{ sessionToken: string }> {
+    return call<unknown, { sessionToken: string }>(
+      this.convex.mutation(api.presence.heartbeat, {
+        ...authArgs(auth),
+        sessionId,
+        interval: intervalMs,
+      }),
+      (data) => {
+        const parsed = SessionTokenSchema.safeParse(data);
+        return parsed.success ? parsed.data : null;
+      },
+      "heartbeat",
+    );
+  }
+
+  disconnectPresence(auth: DeviceAuth, sessionToken: string): MeshResult<void> {
+    return call<null, void>(
+      this.convex.mutation(api.presence.disconnect, { ...authArgs(auth), sessionToken }),
+      () => undefined,
+    );
+  }
+
+  listPresence(auth: DeviceAuth): MeshResult<PresenceEntry[]> {
+    return call<unknown[], PresenceEntry[]>(
+      this.convex.query(api.presence.list, authArgs(auth)),
+      (rows) => {
+        const entries = rows.map((row) => PresenceEntrySchema.safeParse(row));
+        return entries.every((entry) => entry.success)
+          ? entries.map((entry) => (entry as { data: PresenceEntry }).data)
+          : null;
+      },
+      "presence list",
+    );
+  }
+
+  /** Last stored telemetry per device id (`Device` itself does not carry it). */
+  listTelemetry(auth: DeviceAuth): MeshResult<Record<string, StoredTelemetry>> {
+    return call<unknown[], Record<string, StoredTelemetry>>(
+      this.convex.query(api.devices.list, authArgs(auth)),
+      (rows) => {
+        const byDevice: Record<string, StoredTelemetry> = {};
+        for (const row of rows) {
+          const parsed = DeviceTelemetryViewSchema.safeParse(row);
+          if (!parsed.success) return null;
+          if (parsed.data.telemetry !== undefined) byDevice[parsed.data.id] = parsed.data.telemetry;
+        }
+        return byDevice;
+      },
+      "device list",
     );
   }
 }

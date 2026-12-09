@@ -14,6 +14,7 @@ export const MESH_ERROR_CODES = [
   "INVALID_SIGNATURE",
   "DECRYPT_FAILED",
   "DEVICE_REVOKED",
+  "SECRET_CONFIRMATION_REQUIRED",
 ] as const;
 
 export type MeshErrorCode = (typeof MESH_ERROR_CODES)[number];
@@ -32,6 +33,8 @@ export const MESH_ERROR_MESSAGES: Readonly<Record<MeshErrorCode, string>> = {
   INVALID_SIGNATURE: "The signature could not be verified.",
   DECRYPT_FAILED: "The payload could not be decrypted or authenticated.",
   DEVICE_REVOKED: "This device was revoked from the workspace.",
+  SECRET_CONFIRMATION_REQUIRED:
+    "The text looks like it contains a secret; confirm explicitly to send it.",
 };
 
 export function createMeshError(code: MeshErrorCode, message?: string): MeshError {

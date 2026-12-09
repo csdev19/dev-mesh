@@ -52,3 +52,16 @@ export {
   type PendingDevice,
   type PairingInvitePayload,
 } from "./pairing";
+
+// Inbox + telemetry schemas
+export {
+  InboxKindSchema,
+  InboxPayloadSchema,
+  InboxItemRecordSchema,
+  TelemetrySnapshotSchema,
+  MAX_INBOX_PAYLOAD_BYTES,
+  type InboxKind,
+  type InboxPayload,
+  type InboxItemRecord,
+  type TelemetrySnapshot,
+} from "./inbox";

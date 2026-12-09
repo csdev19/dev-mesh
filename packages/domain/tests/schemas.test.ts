@@ -190,7 +190,7 @@ describe("pairing schemas", () => {
 });
 
 describe("mesh errors", () => {
-  it("lists the seven domain error codes", () => {
+  it("lists the domain error codes", () => {
     expect([...MESH_ERROR_CODES]).toEqual([
       "UNAUTHORIZED",
       "PAIRING_CLOSED",
@@ -199,6 +199,7 @@ describe("mesh errors", () => {
       "INVALID_SIGNATURE",
       "DECRYPT_FAILED",
       "DEVICE_REVOKED",
+      "SECRET_CONFIRMATION_REQUIRED",
     ]);
   });
 

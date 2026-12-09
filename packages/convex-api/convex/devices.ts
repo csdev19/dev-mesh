@@ -3,6 +3,7 @@ import type { Id } from "./_generated/dataModel";
 import { mutation, query } from "./_generated/server";
 import { requireDevice, requireOwner } from "./lib/auth";
 import { attempt, MeshFailure, resultOf } from "./lib/errors";
+import { decideTelemetry, toSnapshot, validateTelemetry } from "./lib/telemetryRules";
 import { requireKeyVersion, requireSealed } from "./lib/validation";
 import { publicDeviceValidator, toPublicDevice } from "./lib/views";
 
@@ -164,5 +165,45 @@ export const getMyEncryptedKey = query({
     attempt(async () => {
       const { device } = await requireDevice(ctx, args.workspaceId, args.tokenHash);
       return device.pendingKey ?? null;
+    }),
+});
+
+/**
+ * Owner/runner only (a `guest` web session never reports load). Writes the
+ * caller's own `telemetry` snapshot, throttled server-side: at most one write
+ * per 25 s, and none for an unchanged sample until 120 s have passed. A skipped
+ * sample is a success with `updated: false`, so clients simply keep going.
+ */
+export const updateTelemetry = mutation({
+  args: {
+    workspaceId: v.string(),
+    tokenHash: v.string(),
+    telemetry: v.object({
+      cpuPct: v.number(),
+      memPct: v.number(),
+      gpu: v.optional(v.object({ utilPct: v.optional(v.number()) })),
+      tailscaleHost: v.optional(v.string()),
+      activeRuns: v.number(),
+    }),
+  },
+  returns: resultOf(v.object({ updated: v.boolean() })),
+  handler: (ctx, args) =>
+    attempt(async () => {
+      const { device } = await requireDevice(ctx, args.workspaceId, args.tokenHash);
+      if (device.role === "guest") throw new MeshFailure("UNAUTHORIZED");
+      validateTelemetry(args.telemetry);
+
+      const snapshot = toSnapshot(args.telemetry, Date.now());
+      const hostChanged =
+        args.telemetry.tailscaleHost !== undefined &&
+        args.telemetry.tailscaleHost !== device.tailscaleHost;
+      if (decideTelemetry(device.telemetry, snapshot, hostChanged) !== "write") {
+        return { updated: false };
+      }
+      await ctx.db.patch(device._id, {
+        telemetry: snapshot,
+        ...(hostChanged ? { tailscaleHost: args.telemetry.tailscaleHost } : {}),
+      });
+      return { updated: true };
     }),
 });

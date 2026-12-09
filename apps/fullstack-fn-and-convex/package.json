@@ -8,7 +8,8 @@
     "dev": "vite dev",
     "check-types": "tsc -b",
     "env:generate": "varlock codegen",
-    "deploy": "varlock-wrangler deploy"
+    "deploy": "varlock-wrangler deploy",
+    "test": "vitest run"
   },
   "dependencies": {
     "@base-ui/react": "^1.0.0",
@@ -41,6 +42,7 @@
     "@babel/preset-typescript": "^7.28.5",
     "@cloudflare/vite-plugin": "1.44.0",
     "@dev-mesh/config": "workspace:*",
+    "@dev-mesh/crypto": "workspace:*",
     "@dev-mesh/web-ui": "workspace:*",
     "@stylexjs/babel-plugin": "catalog:",
     "@stylexjs/postcss-plugin": "catalog:",
@@ -50,9 +52,11 @@
     "@types/react": "19.2.7",
     "@types/react-dom": "19.2.3",
     "@vitejs/plugin-react": "catalog:",
+    "fake-indexeddb": "^6.0.1",
     "typescript": "catalog:",
     "vite": "catalog:",
     "vite-tsconfig-paths": "^5.1.4",
+    "vitest": "catalog:",
     "wrangler": "catalog:"
   }
 }

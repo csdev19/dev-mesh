@@ -9,7 +9,7 @@ import { v, type Validator } from "convex/values";
  * failed-attempt counter and the rate-limit consumption that guard pairing.
  * Only malformed arguments (rejected by the Convex validators) throw.
  */
-export type ApiErrorCode = MeshErrorCode | "INVALID_ARGUMENT" | "CONFLICT";
+export type ApiErrorCode = MeshErrorCode | "INVALID_ARGUMENT" | "CONFLICT" | "RATE_LIMITED";
 
 export interface ApiError {
   readonly code: ApiErrorCode;
@@ -23,10 +23,11 @@ export type ApiResult<T> =
 const EXTRA_MESSAGES = {
   INVALID_ARGUMENT: "One or more arguments are invalid.",
   CONFLICT: "The request conflicts with the current state.",
+  RATE_LIMITED: "Too many requests; slow down and retry.",
 } as const;
 
 export function apiError(code: ApiErrorCode, message?: string): ApiError {
-  if (code === "INVALID_ARGUMENT" || code === "CONFLICT") {
+  if (code === "INVALID_ARGUMENT" || code === "CONFLICT" || code === "RATE_LIMITED") {
     return { code, message: message ?? EXTRA_MESSAGES[code] };
   }
   return createMeshError(code, message);

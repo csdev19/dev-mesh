@@ -1,4 +1,10 @@
-export type { AppError, AppResult, InvalidInputError } from "./shared";
+export { isSecretConfirmationRequired } from "./shared";
+export type {
+  AppError,
+  AppResult,
+  InvalidInputError,
+  SecretConfirmationRequiredError,
+} from "./shared";
 export type { DeviceProfile } from "./shared";
 export { initWorkspace } from "./initWorkspace";
 export type { InitWorkspaceDeps, InitWorkspaceInput, InitWorkspaceOutput } from "./initWorkspace";
@@ -46,3 +52,33 @@ export type {
   RotateWorkspaceKeyInput,
   RotateWorkspaceKeyOutput,
 } from "./revokeAndRotate";
+export {
+  DEFAULT_INBOX_TTL_MS,
+  SECRET_INBOX_TTL_MS,
+  inboxItemAad,
+  sendInboxItem,
+} from "./sendInboxItem";
+export type { SendInboxItemDeps, SendInboxItemInput, SendInboxItemOutput } from "./sendInboxItem";
+export { MAX_INBOX_PAGE_SIZE, listInboxItems } from "./listInboxItems";
+export type {
+  InboxItemView,
+  ListInboxItemsDeps,
+  ListInboxItemsInput,
+  ListInboxItemsOutput,
+  UnreadableReason,
+} from "./listInboxItems";
+export { removeInboxItem, toggleInboxItemPin } from "./inboxItemActions";
+export type { InboxItemActionDeps, InboxItemActionInput } from "./inboxItemActions";
+export {
+  TELEMETRY_DELTA_PCT,
+  TELEMETRY_MAX_INTERVAL_MS,
+  TELEMETRY_MIN_INTERVAL_MS,
+  reportTelemetry,
+  shouldSendTelemetry,
+} from "./telemetryThrottle";
+export type {
+  LastSentTelemetry,
+  ReportTelemetryDeps,
+  ReportTelemetryInput,
+  TelemetrySample,
+} from "./telemetryThrottle";

@@ -10,6 +10,7 @@
     "check-types": "tsc --noEmit -p convex/tsconfig.json && tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@convex-dev/presence": "0.4.1",
     "@convex-dev/rate-limiter": "0.4.3",
     "@dev-mesh/domain": "workspace:*",
     "convex": "catalog:"
