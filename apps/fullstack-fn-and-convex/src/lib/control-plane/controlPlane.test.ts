@@ -295,3 +295,60 @@ describe("presence and live subscriptions", () => {
     expect(seen[0]).toMatchObject({ data: null, error: { code: "INVALID_ARGUMENT" } });
   });
 });
+
+describe("auth failures", () => {
+  const failure = (code: string) => ({ data: null, error: { code, message: code } });
+
+  it("reports DEVICE_REVOKED and UNAUTHORIZED to the session, and nothing else", async () => {
+    const seen: string[] = [];
+    let next = failure("DEVICE_REVOKED");
+    const { convex } = fakeConvex(() => next);
+    const plane = createWebControlPlane(convex, {
+      onAuthFailure: (error) => seen.push(error.code),
+    });
+
+    expect((await plane.getWorkspace(auth)).error?.code).toBe("DEVICE_REVOKED");
+    next = failure("UNAUTHORIZED");
+    await plane.getWorkspace(auth);
+    next = failure("CONFLICT");
+    await plane.getWorkspace(auth);
+    next = ok({
+      id: "ws_1",
+      workspaceHash: "h",
+      name: "w",
+      keyVersion: 1,
+      createdAt: 1,
+    }) as never;
+    await plane.getWorkspace(auth);
+    expect(seen).toEqual(["DEVICE_REVOKED", "UNAUTHORIZED"]);
+  });
+
+  it("still returns the result when the observer throws", async () => {
+    const { convex } = fakeConvex(() => failure("UNAUTHORIZED"));
+    const plane = createWebControlPlane(convex, {
+      onAuthFailure: () => {
+        throw new Error("boom");
+      },
+    });
+    expect((await plane.getWorkspace(auth)).error?.code).toBe("UNAUTHORIZED");
+  });
+
+  it("reports a failure delivered by a live subscription", () => {
+    const seen: string[] = [];
+    const convex = {
+      query: async () => null,
+      mutation: async () => null,
+      watch: (_ref: never, _args: unknown, onNext: (value: unknown) => void) => {
+        onNext(failure("DEVICE_REVOKED"));
+        return () => undefined;
+      },
+    } as unknown as ConvexLike;
+    const plane = createWebControlPlane(convex, {
+      onAuthFailure: (error) => seen.push(error.code),
+    });
+    const results: unknown[] = [];
+    plane.watchDevices(auth, (result) => results.push(result));
+    expect(seen).toEqual(["DEVICE_REVOKED"]);
+    expect(results).toHaveLength(1);
+  });
+});

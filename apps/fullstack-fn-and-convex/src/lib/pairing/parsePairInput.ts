@@ -69,6 +69,38 @@ export function parsePairInput(raw: string, options: PairInputOptions = {}): Pai
   };
 }
 
+/** `host[:port]` of a Convex URL, the part a person can check at a glance. */
+export function backendHost(convexUrl: string): string {
+  try {
+    return new URL(convexUrl).host;
+  } catch {
+    return convexUrl;
+  }
+}
+
+/**
+ * An invite (QR or link) can point this browser at ANY backend, and the backend
+ * is the one party that sees the pairing material. So an invite whose Convex URL
+ * is not one this browser already trusts (the stored credentials' deployment, or
+ * the one this build was made for) must be confirmed by a person who sees the
+ * host first. A typed code with the build default or the custom field needs no
+ * extra step: the person chose that URL themselves.
+ */
+export function needsBackendConfirmation(
+  input: PairInput,
+  knownUrls: readonly (string | null | undefined)[],
+): boolean {
+  if (!input.urlFromInvite) return false;
+  const target = normalizeUrl(input.convexUrl).toLowerCase();
+  return !knownUrls.some(
+    (known) =>
+      known !== undefined &&
+      known !== null &&
+      known !== "" &&
+      normalizeUrl(known).toLowerCase() === target,
+  );
+}
+
 /** Live input masking for the manual field: uppercase `XXXX-XXXX`, at most 8 characters. */
 export function formatCodeInput(raw: string): string {
   // A pasted invite link is left alone; `parsePairInput` reads it whole.

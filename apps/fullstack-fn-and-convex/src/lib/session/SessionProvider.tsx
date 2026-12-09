@@ -17,6 +17,8 @@ import type { WebCredentials } from "../web-keystore/credentials";
 import { getBrowserKeyStore } from "../web-keystore/indexedDbStorage";
 import type { WebKeyStore } from "../web-keystore/keyStore";
 import { ensurePersistentStorage, type PersistenceStatus } from "../web-keystore/persist";
+import { SIGNED_OUT_NOTICES, createAuthGuard } from "./authGuard";
+import { selfRevokeBestEffort } from "./selfRevoke";
 import { browserWipeTargets, wipeLocalState } from "./wipe";
 
 /** How often this browser reports presence; the control plane marks it offline after 2.5x. */
@@ -43,8 +45,10 @@ interface SessionContextValue {
   readonly persistence: PersistenceStatus | null;
   /** Re-reads the key store, after pairing wrote new credentials. */
   readonly reload: () => void;
-  /** Wipes every trace of the workspace from this browser. */
+  /** Revokes this device best effort, then wipes every trace of the workspace from this browser. */
   readonly signOut: () => Promise<void>;
+  /** Why this browser was signed out without being asked (revoked, credentials refused), if it was. */
+  readonly signedOutNotice: string | null;
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null);
@@ -57,7 +61,10 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
   const [state, setState] = useState<SessionState>({ status: "loading" });
   const [persistence, setPersistence] = useState<PersistenceStatus | null>(null);
   const [generation, setGeneration] = useState(0);
+  const [signedOutNotice, setSignedOutNotice] = useState<string | null>(null);
   const runtimeRef = useRef<ConvexRuntime | null>(null);
+  /** Set while a person-initiated sign-out runs, so the revoke it causes is not reported as a surprise. */
+  const signingOutRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -70,13 +77,28 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
         return;
       }
       try {
-        const runtime = createConvexRuntime(credentials.convexUrl, {
-          selfDeviceId: credentials.deviceId,
-        });
         const auth = {
           workspaceId: credentials.workspaceId,
           tokenHash: await hashToken(credentials.deviceToken),
         };
+        // The guard needs the runtime's plane to probe, and the runtime needs the guard: bind late.
+        let onAuthFailure: ((error: { code: string }) => void) | null = null;
+        const runtime = createConvexRuntime(credentials.convexUrl, {
+          selfDeviceId: credentials.deviceId,
+          onAuthFailure: (error) => onAuthFailure?.(error),
+        });
+        onAuthFailure = createAuthGuard({
+          probe: () => runtime.plane.getWorkspace(auth),
+          onSignedOut: async (reason) => {
+            if (cancelled || signingOutRef.current) return;
+            // The control plane no longer accepts this device: nothing left to protect by waiting.
+            runtimeRef.current?.close();
+            runtimeRef.current = null;
+            await wipeLocalState(browserWipeTargets(keyStore));
+            setSignedOutNotice(SIGNED_OUT_NOTICES[reason]);
+            setState({ status: "unpaired" });
+          },
+        });
         if (cancelled) {
           runtime.close();
           return;
@@ -136,21 +158,32 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
   }, [state]);
 
   const reload = useCallback(() => {
+    setSignedOutNotice(null);
     setState({ status: "loading" });
     setGeneration((value) => value + 1);
   }, []);
 
   const signOut = useCallback(async () => {
-    const keyStore = state.status === "ready" ? state.keyStore : getBrowserKeyStore();
-    runtimeRef.current?.close();
-    runtimeRef.current = null;
-    if (keyStore) await wipeLocalState(browserWipeTargets(keyStore));
-    setState({ status: "unpaired" });
+    signingOutRef.current = true;
+    try {
+      const keyStore = state.status === "ready" ? state.keyStore : getBrowserKeyStore();
+      // Close the door behind this browser first, but never let that keep the wipe waiting long.
+      if (state.status === "ready") {
+        await selfRevokeBestEffort(state.plane, state.auth, state.credentials.deviceId);
+      }
+      runtimeRef.current?.close();
+      runtimeRef.current = null;
+      if (keyStore) await wipeLocalState(browserWipeTargets(keyStore));
+      setSignedOutNotice(null);
+      setState({ status: "unpaired" });
+    } finally {
+      signingOutRef.current = false;
+    }
   }, [state]);
 
   const value = useMemo(
-    () => ({ state, persistence, reload, signOut }),
-    [state, persistence, reload, signOut],
+    () => ({ state, persistence, reload, signOut, signedOutNotice }),
+    [state, persistence, reload, signOut, signedOutNotice],
   );
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

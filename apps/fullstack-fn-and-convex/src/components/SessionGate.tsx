@@ -12,6 +12,7 @@ import {
   CardTitle,
 } from "@dev-mesh/web-ui";
 import { useSession, type ReadySession } from "@/lib/session/SessionProvider";
+import { SignedOutNotice } from "./SignedOutNotice";
 
 const styles = stylex.create({
   muted: { margin: 0, fontSize: tokens.fontSizeBodySm, color: "var(--muted-foreground)" },
@@ -27,24 +28,27 @@ export function SessionGate({
 }: {
   readonly children: (session: ReadySession) => ReactNode;
 }) {
-  const { state } = useSession();
+  const { state, signedOutNotice } = useSession();
   if (state.status === "loading")
     return <p {...stylex.props(styles.muted)}>Opening workspace...</p>;
   if (state.status === "unpaired") {
     return (
-      <Card>
-        <CardHeader>
-          <CardTitle>Pair this browser</CardTitle>
-          <CardDescription>
-            This browser is not linked to a Dev Mesh workspace. Pair it with a code from a device
-            that already belongs to your workspace.
-          </CardDescription>
-        </CardHeader>
-        <CardContent />
-        <CardFooter>
-          <Button render={<Link to="/pair" />}>Pair this browser</Button>
-        </CardFooter>
-      </Card>
+      <>
+        <SignedOutNotice message={signedOutNotice} />
+        <Card>
+          <CardHeader>
+            <CardTitle>Pair this browser</CardTitle>
+            <CardDescription>
+              This browser is not linked to a Dev Mesh workspace. Pair it with a code from a device
+              that already belongs to your workspace.
+            </CardDescription>
+          </CardHeader>
+          <CardContent />
+          <CardFooter>
+            <Button render={<Link to="/pair" />}>Pair this browser</Button>
+          </CardFooter>
+        </Card>
+      </>
     );
   }
   if (state.status === "error") return null;

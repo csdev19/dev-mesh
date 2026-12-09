@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { detectPlatform, browserDeviceProfile } from "./deviceProfile";
-import { formatCodeInput, isCompleteCode, parsePairInput } from "./parsePairInput";
+import {
+  backendHost,
+  formatCodeInput,
+  isCompleteCode,
+  needsBackendConfirmation,
+  parsePairInput,
+  type PairInput,
+} from "./parsePairInput";
 
 const DEFAULT_URL = "https://hosted-123.convex.cloud";
 
@@ -130,5 +137,35 @@ describe("device profile", () => {
       platform: "android",
     });
     expect(browserDeviceProfile("m5", "Mac")).toMatchObject({ name: "m5", platform: "web" });
+  });
+});
+
+describe("needsBackendConfirmation", () => {
+  const invite = (url: string) =>
+    parsePairInput(`devmesh://join?c=ABCD-EFGH&u=${encodeURIComponent(url)}`, {
+      defaultConvexUrl: DEFAULT_URL,
+    }).data as PairInput;
+
+  it("asks for confirmation when an invite names an unknown backend", () => {
+    expect(needsBackendConfirmation(invite("https://evil-1.convex.cloud"), [DEFAULT_URL])).toBe(
+      true,
+    );
+    expect(backendHost("https://evil-1.convex.cloud/")).toBe("evil-1.convex.cloud");
+  });
+
+  it("does not ask when the invite names the stored or the built-in deployment", () => {
+    expect(
+      needsBackendConfirmation(invite("https://mine-9.convex.cloud/"), [
+        null,
+        "https://mine-9.convex.cloud",
+      ]),
+    ).toBe(false);
+    expect(needsBackendConfirmation(invite(DEFAULT_URL), [undefined, DEFAULT_URL])).toBe(false);
+  });
+
+  it("does not ask for a typed code, whose URL the person chose", () => {
+    const typed = parsePairInput("ABCD-EFGH", { defaultConvexUrl: DEFAULT_URL }).data as PairInput;
+    expect(typed.urlFromInvite).toBe(false);
+    expect(needsBackendConfirmation(typed, [])).toBe(false);
   });
 });

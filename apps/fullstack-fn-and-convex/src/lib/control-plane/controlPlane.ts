@@ -326,6 +326,12 @@ export interface WebControlPlaneOptions {
    * entry is dropped before sending.
    */
   readonly selfDeviceId?: string | undefined;
+  /**
+   * Called with every `UNAUTHORIZED` or `DEVICE_REVOKED` a request or a live
+   * subscription returns, so the session can drop credentials the control plane
+   * no longer accepts. The adapter only reports; the session decides.
+   */
+  readonly onAuthFailure?: ((error: MeshError) => void) | undefined;
 }
 
 /**
@@ -370,6 +376,18 @@ export function createWebControlPlane(
   convex: ConvexLike,
   options: WebControlPlaneOptions = {},
 ): WebControlPlane {
+  function observe<T>(decoded: Decoded<T>): Decoded<T> {
+    const code = decoded.error?.code;
+    if (code === "UNAUTHORIZED" || code === "DEVICE_REVOKED") {
+      try {
+        options.onAuthFailure?.(decoded.error as MeshError);
+      } catch {
+        // A failing observer must never change the result the caller sees.
+      }
+    }
+    return decoded;
+  }
+
   /** One request, one `Result`; a transport failure is a `Result` error too. */
   async function call<T>(
     request: () => Promise<unknown>,
@@ -377,7 +395,7 @@ export function createWebControlPlane(
     what: string,
   ): MeshResult<T> {
     try {
-      return decodeEnvelope(await request(), parse, what);
+      return observe(decodeEnvelope(await request(), parse, what));
     } catch (error) {
       return { data: null, error: networkError(error) };
     }
@@ -397,7 +415,7 @@ export function createWebControlPlane(
     return convex.watch(
       ref,
       args,
-      (value) => listener(decodeEnvelope(value, parse, what)),
+      (value) => listener(observe(decodeEnvelope(value, parse, what))),
       (error) => listener({ data: null, error: networkError(error) }),
     );
   }

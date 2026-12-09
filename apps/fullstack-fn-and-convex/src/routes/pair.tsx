@@ -17,12 +17,21 @@ import {
   Input,
 } from "@dev-mesh/web-ui";
 import { AppShell } from "@/components/AppShell";
+import { BackendConfirm } from "@/components/BackendConfirm";
 import { QrScanner } from "@/components/QrScanner";
+import { SignedOutNotice } from "@/components/SignedOutNotice";
 import { env } from "@/env/client";
 import { createHttpControlPlane } from "@/lib/convexRuntime";
 import { browserDeviceProfile, defaultDeviceName } from "@/lib/pairing/deviceProfile";
 import { finishJoin, startJoin } from "@/lib/pairing/joinDevice";
-import { formatCodeInput, isCompleteCode, parsePairInput } from "@/lib/pairing/parsePairInput";
+import {
+  backendHost,
+  formatCodeInput,
+  isCompleteCode,
+  needsBackendConfirmation,
+  parsePairInput,
+  type PairInput,
+} from "@/lib/pairing/parsePairInput";
 import { canScanQr } from "@/lib/pairing/scanSupport";
 import { useSession } from "@/lib/session/SessionProvider";
 import { getBrowserKeyStore } from "@/lib/web-keystore/indexedDbStorage";
@@ -63,6 +72,7 @@ const styles = stylex.create({
 
 type Phase =
   | { readonly name: "form" }
+  | { readonly name: "confirm-backend"; readonly input: PairInput }
   | { readonly name: "joining" }
   | { readonly name: "waiting"; readonly join: PendingJoin }
   | { readonly name: "done"; readonly deviceName: string; readonly role: string };
@@ -78,7 +88,7 @@ function PairPage() {
 }
 
 function PairScreen() {
-  const { state, reload, signOut } = useSession();
+  const { state, reload, signOut, signedOutNotice } = useSession();
   const navigate = useNavigate();
   const [phase, setPhase] = useState<Phase>({ name: "form" });
   const [raw, setRaw] = useState("");
@@ -95,17 +105,9 @@ function PairScreen() {
     return () => abort.current?.abort();
   }, []);
 
-  const pair = useCallback(
-    async (input: string) => {
+  const join = useCallback(
+    async (input: PairInput) => {
       setError(null);
-      const parsed = parsePairInput(input, {
-        defaultConvexUrl: env.VITE_CONVEX_URL,
-        customConvexUrl: customUrl,
-      });
-      if (parsed.error !== null) {
-        setError(parsed.error);
-        return;
-      }
       const keyStore = getBrowserKeyStore();
       if (keyStore === null) {
         setError("This browser cannot store the device key (IndexedDB is unavailable).");
@@ -113,10 +115,10 @@ function PairScreen() {
       }
       setPhase({ name: "joining" });
       try {
-        const plane = createHttpControlPlane(parsed.data.convexUrl);
+        const plane = createHttpControlPlane(input.convexUrl);
         const started = await startJoin(
           plane,
-          parsed.data,
+          input,
           browserDeviceProfile(deviceName, navigator.userAgent),
         );
         if (started.error) {
@@ -147,7 +149,29 @@ function PairScreen() {
         setPhase({ name: "form" });
       }
     },
-    [customUrl, deviceName, navigate, reload],
+    [deviceName, navigate, reload],
+  );
+
+  const storedUrl = state.status === "ready" ? state.credentials.convexUrl : null;
+
+  const pair = useCallback(
+    async (input: string) => {
+      setError(null);
+      const parsed = parsePairInput(input, {
+        defaultConvexUrl: env.VITE_CONVEX_URL,
+        customConvexUrl: customUrl,
+      });
+      if (parsed.error !== null) {
+        setError(parsed.error);
+        return;
+      }
+      if (needsBackendConfirmation(parsed.data, [storedUrl, env.VITE_CONVEX_URL])) {
+        setPhase({ name: "confirm-backend", input: parsed.data });
+        return;
+      }
+      await join(parsed.data);
+    },
+    [customUrl, join, storedUrl],
   );
 
   if (state.status === "ready" && phase.name === "form") {
@@ -166,6 +190,16 @@ function PairScreen() {
           </Button>
         </CardFooter>
       </Card>
+    );
+  }
+
+  if (phase.name === "confirm-backend") {
+    return (
+      <BackendConfirm
+        host={backendHost(phase.input.convexUrl)}
+        onConfirm={() => void join(phase.input)}
+        onCancel={() => setPhase({ name: "form" })}
+      />
     );
   }
 
@@ -212,87 +246,90 @@ function PairScreen() {
 
   const joining = phase.name === "joining";
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Pair this browser</CardTitle>
-        <CardDescription>
-          On an owner device open Nodes, choose Pair a device, then scan its QR or type the code.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form
-          aria-label="Pair this browser"
-          {...stylex.props(styles.form)}
-          onSubmit={(event) => {
-            event.preventDefault();
-            void pair(raw);
-          }}
-        >
-          {scanner && (
-            <QrScanner
-              onScan={(value) => {
-                setRaw(value);
-                void pair(value);
-              }}
-            />
-          )}
-          <label {...stylex.props(styles.field)}>
-            <span {...stylex.props(styles.label)}>Pairing code or invite link</span>
-            <Input
-              aria-label="Pairing code"
-              placeholder="XXXX-XXXX"
-              value={raw}
-              autoComplete="off"
-              autoCapitalize="characters"
-              spellCheck={false}
-              disabled={joining}
-              style={styles.code}
-              onChange={(event) => setRaw(formatCodeInput(event.target.value))}
-            />
-          </label>
-          <label {...stylex.props(styles.field)}>
-            <span {...stylex.props(styles.label)}>Name of this device</span>
-            <Input
-              aria-label="Device name"
-              value={deviceName}
-              maxLength={64}
-              disabled={joining}
-              onChange={(event) => setDeviceName(event.target.value)}
-            />
-          </label>
-          <details {...stylex.props(styles.details)}>
-            <summary>Use my own Convex deployment</summary>
+    <>
+      <SignedOutNotice message={signedOutNotice} />
+      <Card>
+        <CardHeader>
+          <CardTitle>Pair this browser</CardTitle>
+          <CardDescription>
+            On an owner device open Nodes, choose Pair a device, then scan its QR or type the code.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form
+            aria-label="Pair this browser"
+            {...stylex.props(styles.form)}
+            onSubmit={(event) => {
+              event.preventDefault();
+              void pair(raw);
+            }}
+          >
+            {scanner && (
+              <QrScanner
+                onScan={(value) => {
+                  setRaw(value);
+                  void pair(value);
+                }}
+              />
+            )}
             <label {...stylex.props(styles.field)}>
-              <span {...stylex.props(styles.label)}>
-                Convex URL (https). An invite link already carries it.
-              </span>
+              <span {...stylex.props(styles.label)}>Pairing code or invite link</span>
               <Input
-                aria-label="Custom Convex URL"
-                placeholder="https://your-deployment.convex.cloud"
-                value={customUrl}
-                inputMode="url"
+                aria-label="Pairing code"
+                placeholder="XXXX-XXXX"
+                value={raw}
                 autoComplete="off"
+                autoCapitalize="characters"
+                spellCheck={false}
                 disabled={joining}
-                onChange={(event) => setCustomUrl(event.target.value)}
+                style={styles.code}
+                onChange={(event) => setRaw(formatCodeInput(event.target.value))}
               />
             </label>
-          </details>
-          {error !== null && (
-            <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          )}
-          <Button
-            type="submit"
-            disabled={joining || (!isCompleteCode(raw) && !raw.includes("://"))}
-          >
-            {joining ? "Contacting the workspace..." : "Pair"}
-          </Button>
-          <p {...stylex.props(styles.hint)}>
-            You will confirm a 4-digit code on both screens. The keys never leave this browser.
-          </p>
-        </form>
-      </CardContent>
-    </Card>
+            <label {...stylex.props(styles.field)}>
+              <span {...stylex.props(styles.label)}>Name of this device</span>
+              <Input
+                aria-label="Device name"
+                value={deviceName}
+                maxLength={64}
+                disabled={joining}
+                onChange={(event) => setDeviceName(event.target.value)}
+              />
+            </label>
+            <details {...stylex.props(styles.details)}>
+              <summary>Use my own Convex deployment</summary>
+              <label {...stylex.props(styles.field)}>
+                <span {...stylex.props(styles.label)}>
+                  Convex URL (https). An invite link already carries it.
+                </span>
+                <Input
+                  aria-label="Custom Convex URL"
+                  placeholder="https://your-deployment.convex.cloud"
+                  value={customUrl}
+                  inputMode="url"
+                  autoComplete="off"
+                  disabled={joining}
+                  onChange={(event) => setCustomUrl(event.target.value)}
+                />
+              </label>
+            </details>
+            {error !== null && (
+              <Alert variant="destructive">
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            )}
+            <Button
+              type="submit"
+              disabled={joining || (!isCompleteCode(raw) && !raw.includes("://"))}
+            >
+              {joining ? "Contacting the workspace..." : "Pair"}
+            </Button>
+            <p {...stylex.props(styles.hint)}>
+              You will confirm a 4-digit code on both screens. The keys never leave this browser.
+            </p>
+          </form>
+        </CardContent>
+      </Card>
+    </>
   );
 }
