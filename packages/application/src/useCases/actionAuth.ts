@@ -9,7 +9,11 @@ import {
   isCwdAllowed,
   normalizeAbsolutePath,
   validateActionSpec,
+  ActionDefinitionSchema,
   type ActionApprovalStatus,
+  type ActionDefinition,
+  type ActionDefinitionInput,
+  type ActionPreset,
   type ActionRunRejectionReason,
   type ActionRunRequest,
   type ActionSpec,
@@ -26,7 +30,13 @@ import { authOf, fail, invalid, ok, requireOwner, type AppResult } from "./share
 
 /** Domain separation: a run signature can never be replayed as a proposal or an envelope. */
 export const ACTION_RUN_PURPOSE = "action-run/v1";
-export const ACTION_PROPOSAL_PURPOSE = "action-proposal/v1";
+export const ACTION_PROPOSAL_PURPOSE = "action-proposal/v2";
+/**
+ * A signed proposal older than this is never applied automatically (`trustOwners`):
+ * a replayed old signature must not become code on a host. A human can still
+ * approve it interactively with `dev-mesh approve`, because they see the diff.
+ */
+export const ACTION_PROPOSAL_MAX_AGE_MS = 10 * 60_000;
 
 /** Everything the issuer signs; `signature` is the only field left out. */
 export type ActionRunPayload = Omit<ActionRunRequest, "signature">;
@@ -375,6 +385,29 @@ export interface ActionProposalPayload {
   /** Covers executable, args, params schema, cwd and timeout through the hash. */
   readonly versionHash: string;
   readonly issuedAt: number;
+  /**
+   * The fields the host writes into `actions.json` besides the hashed spec.
+   * Signed, so Convex cannot bind an owner-signed hash to another slug, label
+   * or preset set (the local entry is keyed by the SIGNED slug).
+   */
+  readonly slug: string;
+  readonly label: string;
+  readonly description?: string | undefined;
+  readonly projectTag?: string | undefined;
+  readonly presets: readonly ActionPreset[];
+}
+
+/** The signed, host-written non-spec fields of a definition. */
+export function proposalFieldsOf(
+  definition: Pick<ActionDefinition, "slug" | "label" | "description" | "projectTag" | "presets">,
+): Pick<ActionProposalPayload, "slug" | "label" | "description" | "projectTag" | "presets"> {
+  return {
+    slug: definition.slug,
+    label: definition.label,
+    description: definition.description,
+    projectTag: definition.projectTag,
+    presets: definition.presets,
+  };
 }
 
 function proposalSigningBody(payload: ActionProposalPayload) {
@@ -386,10 +419,24 @@ function proposalSigningBody(payload: ActionProposalPayload) {
     proposerDeviceId: payload.proposerDeviceId,
     versionHash: payload.versionHash,
     issuedAt: payload.issuedAt,
+    slug: payload.slug,
+    label: payload.label,
+    description: payload.description ?? null,
+    projectTag: payload.projectTag ?? null,
+    presets: payload.presets.map((preset) => ({ name: preset.name, params: { ...preset.params } })),
   };
 }
 
-/** Owner side of Tier 3: signs the hash of an edited definition (`action-proposal/v1`). */
+/**
+ * True when a proposal issued at `proposedAt` must be refused as a rollback:
+ * the host already applied, approved or published something at or after that
+ * instant for the same action (`highWaterMs`).
+ */
+export function isProposalRollback(proposedAt: number, highWaterMs: number): boolean {
+  return proposedAt <= highWaterMs;
+}
+
+/** Owner side of Tier 3: signs the hash and stored fields of an edited definition (`action-proposal/v2`). */
 export async function signActionProposal(
   signPrivKey: string,
   payload: ActionProposalPayload,
@@ -414,7 +461,12 @@ export type ActionProposalDecision =
   /** The hash did not change (preset or label edit): nothing to approve. */
   | { readonly decision: "unchanged"; readonly versionHash: string }
   /** `trustOwners` is on and an owner signed exactly this hash: treat as `approved`. */
-  | { readonly decision: "approve"; readonly versionHash: string }
+  | {
+      readonly decision: "approve";
+      readonly versionHash: string;
+      /** What was verified and signed; the host writes THIS, under `definition.slug`. */
+      readonly definition: ActionDefinition;
+    }
   /** The human must run `dev-mesh approve`. */
   | {
       readonly decision: "pending_approval";
@@ -430,7 +482,7 @@ export interface VerifyActionProposalInput {
     readonly actionId: string;
     readonly targetDeviceId: string;
     readonly proposerDeviceId: string;
-    readonly definition: ActionSpec;
+    readonly definition: ActionDefinitionInput;
     /** What the control plane claims; recomputed here, never trusted. */
     readonly versionHash: string;
     readonly proposerSignature?: string | undefined;
@@ -445,6 +497,12 @@ export interface VerifyActionProposalInput {
   readonly workspaceId: string;
   readonly runnerDeviceId: string;
   readonly nowMs: number;
+  /**
+   * Persistent per-action (and per host) high-water mark: the newest
+   * `proposedAt` this host ever applied, approved or published. A proposal at
+   * or below it is a rollback and is never applied automatically.
+   */
+  readonly highWaterMs?: number | undefined;
 }
 
 /**
@@ -453,15 +511,19 @@ export interface VerifyActionProposalInput {
  * - Same hash as the approved copy: `unchanged` (parameter presets never need approval).
  * - A different hash defaults to `pending_approval` (Tier 2).
  * - It becomes `approve` only when `policy.trustOwners` is on AND an `owner`
- *   signed this exact hash for this host, newer than the last applied proposal
- *   (no rollback to an older signed edit), with a cwd inside the allowed
+ *   signed this exact hash AND the slug, label and presets the host will write
+ *   (`action-proposal/v2`) for this host, newer than the persistent high-water
+ *   mark (no rollback to an older signed edit), at most
+ *   {@link ACTION_PROPOSAL_MAX_AGE_MS} old, with a cwd inside the allowed
  *   prefixes. Convex alone can never produce `approve`.
  */
 export async function verifyActionProposal(
   input: VerifyActionProposalInput,
 ): Promise<ActionProposalDecision> {
   const { proposal, policy, nowMs } = input;
-  const spec = ActionSpecSchema.safeParse(proposal.definition);
+  const full = ActionDefinitionSchema.safeParse(proposal.definition);
+  if (!full.success) return { decision: "reject", reason: "INVALID_DEFINITION" };
+  const spec = ActionSpecSchema.safeParse(full.data);
   if (!spec.success) return { decision: "reject", reason: "INVALID_DEFINITION" };
   const versionHash = await computeActionVersionHash(spec.data);
   if (versionHash !== proposal.versionHash) return { decision: "reject", reason: "HASH_MISMATCH" };
@@ -500,14 +562,19 @@ export async function verifyActionProposal(
       proposerDeviceId: proposal.proposerDeviceId,
       versionHash,
       issuedAt: proposal.proposedAt,
+      ...proposalFieldsOf(full.data),
     }),
     proposal.proposerSignature,
   );
   if (!valid) return pending("BAD_SIGNATURE");
-  const lastApplied = local?.lastProposalIssuedAt ?? 0;
-  if (proposal.proposedAt <= lastApplied || proposal.proposedAt > nowMs + ACTION_RUN_FRESHNESS_MS) {
+  const lastApplied = Math.max(local?.lastProposalIssuedAt ?? 0, input.highWaterMs ?? 0);
+  if (
+    isProposalRollback(proposal.proposedAt, lastApplied) ||
+    proposal.proposedAt > nowMs + ACTION_RUN_FRESHNESS_MS ||
+    nowMs - proposal.proposedAt > ACTION_PROPOSAL_MAX_AGE_MS
+  ) {
     return pending("STALE_PROPOSAL");
   }
   if (!isCwdAllowed(spec.data.cwd, policy.allowedCwdPrefixes)) return pending("CWD_NOT_ALLOWED");
-  return { decision: "approve", versionHash };
+  return { decision: "approve", versionHash, definition: full.data };
 }

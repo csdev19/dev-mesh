@@ -12,6 +12,7 @@ import { listFlag, stringFlag, type ParsedArgs } from "../args";
 import type { CliContext } from "../context";
 import { formatDuration, parseDuration } from "../duration";
 import { ActionsStore, PolicyStore } from "../storage/policy";
+import { TRUST_OWNERS_WARNING } from "./up";
 import { EXIT_FAILURE, EXIT_OK, deviceAuth, openSession, reportError, usageError } from "./common";
 
 const USAGE = "actions sync [--force] | add <slug> ... | list | rm <slug> | policy [...]";
@@ -268,6 +269,8 @@ async function syncActions(args: ParsedArgs, ctx: CliContext): Promise<number> {
       continue;
     }
     await store.bindActionId(slug, sent.data.id);
+    // The host just published: no signed proposal issued before now may roll this back.
+    await store.recordProposalMark(credentials.deviceId, sent.data.id, ctx.now());
     ctx.io.out(`published "${slug}" (${sent.data.versionHash.slice(0, 12)})`);
   }
   return failures === 0 ? EXIT_OK : EXIT_FAILURE;
@@ -323,6 +326,7 @@ async function policyCommand(args: ParsedArgs, ctx: CliContext): Promise<number>
   ctx.io.out(
     `trustOwners        ${policy.trustOwners ? "on  (owner-signed edits apply without `approve`)" : "off"}`,
   );
+  if (policy.trustOwners) ctx.io.err(TRUST_OWNERS_WARNING);
   ctx.io.out(`maxConcurrentRuns  ${String(policy.maxConcurrentRuns)}`);
   ctx.io.out(
     `allowedCwdPrefixes ${policy.allowedCwdPrefixes.length === 0 ? "(none: every run is rejected)" : policy.allowedCwdPrefixes.join(", ")}`,

@@ -66,6 +66,14 @@ async function every(
  * subscription closes, running children are killed and reported, presence is
  * disconnected. A second SIGINT exits at once.
  */
+/**
+ * Printed whenever `trustOwners` is on: an owner signing key that leaks (the
+ * web app keeps it in IndexedDB, with no CSP yet) turns into code execution
+ * on this machine without any local approval.
+ */
+export const TRUST_OWNERS_WARNING =
+  "WARNING: trustOwners is ON. A stolen owner signing key (the web app keeps it in the browser's IndexedDB) can change what this machine runs, with no local approval. Turn it off with `dev-mesh actions policy --trust-owners off` unless you accept that risk.";
+
 export async function upCommand(args: ParsedArgs, ctx: CliContext): Promise<number> {
   if (args.positionals.length > 0) return usageError(ctx, "up takes no arguments");
   const store = credentialStore(ctx);
@@ -170,6 +178,7 @@ export async function upCommand(args: ParsedArgs, ctx: CliContext): Promise<numb
       "no allowed working directory: every run will be rejected until you run `dev-mesh actions policy --allow-cwd <dir>`.",
     );
   }
+  if (loaded0.policy.trustOwners) log.warn(TRUST_OWNERS_WARNING);
   const local = await actions.load();
   for (const problem of local.problems) log.warn(problem);
   log.info(

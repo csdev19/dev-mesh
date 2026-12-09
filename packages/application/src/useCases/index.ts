@@ -85,6 +85,7 @@ export type {
 export { computeActionVersionHash, resolveActionArgv } from "./actionArgv";
 export type { ResolvedActionCommand } from "./actionArgv";
 export {
+  ACTION_PROPOSAL_MAX_AGE_MS,
   ACTION_PROPOSAL_PURPOSE,
   ACTION_RUN_PURPOSE,
   DEFAULT_NONCE_CACHE_ENTRIES,
@@ -92,6 +93,8 @@ export {
   actionRunSigningBody,
   createNonceCache,
   createSignedActionRun,
+  isProposalRollback,
+  proposalFieldsOf,
   signActionProposal,
   signActionRunRequest,
   triggerActionRun,

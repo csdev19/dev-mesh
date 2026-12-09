@@ -1,4 +1,4 @@
-import { computeActionVersionHash } from "@dev-mesh/application";
+import { computeActionVersionHash, isProposalRollback } from "@dev-mesh/application";
 import {
   ActionDefinitionSchema,
   isCwdAllowed,
@@ -124,6 +124,22 @@ export async function approveCommand(args: ParsedArgs, ctx: CliContext): Promise
       continue;
     }
     const local = await store.bySlug(row.slug);
+    if (local?.actionId !== undefined && local.actionId !== row.id) {
+      ctx.io.err(
+        `refusing "${row.slug}" (${row.id}): this machine's "${row.slug}" is bound to another action id; the control plane's listing does not match.`,
+      );
+      failed += 1;
+      continue;
+    }
+    // A human sees the diff, so age alone never blocks; going back in time does.
+    const highWater = await store.proposalMark(credentials.deviceId, row.id);
+    if (row.proposedAt !== undefined && isProposalRollback(row.proposedAt, highWater)) {
+      ctx.io.err(
+        `refusing "${row.slug}" (${row.id}): this edit is not newer than what this machine already applied or published (possible rollback to an old proposal). Ask the owner to edit it again.`,
+      );
+      failed += 1;
+      continue;
+    }
     const intact = local !== null && (await store.integrity(local));
     ctx.io.out("");
     ctx.io.out(`Action "${row.slug}"  (id ${row.id})`);
@@ -149,7 +165,12 @@ export async function approveCommand(args: ParsedArgs, ctx: CliContext): Promise
       continue;
     }
 
-    await store.approve(definition.data, { actionId: row.id });
+    await store.approve(definition.data, {
+      actionId: row.id,
+      ...(row.proposedAt !== undefined
+        ? { proposal: { hostDeviceId: credentials.deviceId, proposedAt: row.proposedAt } }
+        : {}),
+    });
     const set = await plane.setApprovalStatus(auth, {
       actionId: row.id,
       versionHash: row.versionHash,

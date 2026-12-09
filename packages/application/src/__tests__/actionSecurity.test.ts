@@ -12,11 +12,14 @@ import {
   actionRunOutputAad,
   actionRunSigningBody,
   computeActionVersionHash,
+  ACTION_PROPOSAL_MAX_AGE_MS,
   createNonceCache,
+  isProposalRollback,
   createSignedActionRun,
   openActionRunOutput,
   resolveActionArgv,
   sealActionRunOutput,
+  proposalFieldsOf,
   signActionProposal,
   signActionRunRequest,
   tailUtf8,
@@ -675,7 +678,12 @@ describe("nonce cache", () => {
 });
 
 describe("verifyActionProposal (trustOwners)", () => {
-  const EDITED: ActionSpec = { ...SPEC, executable: "node" };
+  const META = {
+    slug: "build",
+    label: "Build",
+    presets: [] as { name: string; params: Record<string, string> }[],
+  };
+  const EDITED: ActionSpec & typeof META = { ...SPEC, ...META, executable: "node" };
   let editedHash: string;
 
   beforeAll(async () => {
@@ -687,11 +695,12 @@ describe("verifyActionProposal (trustOwners)", () => {
       keys?: typeof ownerKeys;
       proposedAt?: number;
       proposer?: string;
-      spec?: ActionSpec;
+      spec?: ActionSpec & Partial<typeof META>;
       hash?: string;
+      meta?: Partial<Parameters<typeof signActionProposal>[1]>;
     } = {},
   ) {
-    const spec = overrides.spec ?? EDITED;
+    const spec = { ...META, ...(overrides.spec ?? EDITED) };
     const versionHash = overrides.hash ?? (await computeActionVersionHash(spec));
     const proposedAt = overrides.proposedAt ?? NOW;
     const signed = await signActionProposal((overrides.keys ?? ownerKeys).privateKey, {
@@ -701,6 +710,8 @@ describe("verifyActionProposal (trustOwners)", () => {
       proposerDeviceId: overrides.proposer ?? OWNER,
       versionHash,
       issuedAt: proposedAt,
+      ...proposalFieldsOf(spec),
+      ...overrides.meta,
     });
     return {
       workspaceId: WORKSPACE,
@@ -742,7 +753,72 @@ describe("verifyActionProposal (trustOwners)", () => {
 
   it("auto-approves an owner-signed edit when trustOwners is on", async () => {
     const result = await decide(await proposal());
-    expect(result).toEqual({ decision: "approve", versionHash: editedHash });
+    expect(result).toMatchObject({ decision: "approve", versionHash: editedHash });
+    // What the host writes is the verified definition, under the signed slug.
+    expect(result.decision === "approve" && result.definition.slug).toBe("build");
+  });
+
+  it("binds the signature to the slug, label and presets the host will write", async () => {
+    const signed = await proposal();
+    for (const tampered of [
+      { slug: "deploy" },
+      { label: "Totally harmless" },
+      { description: "added later" },
+      { presets: [{ name: "evil", params: {} }] },
+    ]) {
+      const swapped = { ...signed, definition: { ...signed.definition, ...tampered } };
+      expect(await decide(swapped), JSON.stringify(tampered)).toMatchObject({
+        decision: "pending_approval",
+        reason: "BAD_SIGNATURE",
+      });
+    }
+  });
+
+  it("does not accept a v1 signature over the hash alone", async () => {
+    const { signCanonical } = await import("@dev-mesh/crypto");
+    const v1 = await signCanonical(ownerKeys.privateKey, {
+      purpose: "action-proposal/v1",
+      workspaceId: WORKSPACE,
+      actionId: ACTION_ID,
+      targetDeviceId: RUNNER,
+      proposerDeviceId: OWNER,
+      versionHash: editedHash,
+      issuedAt: NOW,
+    });
+    expect(await decide({ ...(await proposal()), proposerSignature: v1 })).toMatchObject({
+      decision: "pending_approval",
+      reason: "BAD_SIGNATURE",
+    });
+  });
+
+  it("refuses a proposal at or below the persistent high-water mark, even with no local entry", async () => {
+    for (const highWaterMs of [NOW, NOW + 5]) {
+      expect(
+        await decide(await proposal(), { highWaterMs, localApprovedAction: null }),
+      ).toMatchObject({
+        decision: "pending_approval",
+        reason: "STALE_PROPOSAL",
+      });
+    }
+    expect(await decide(await proposal(), { highWaterMs: NOW - 1 })).toMatchObject({
+      decision: "approve",
+    });
+  });
+
+  it("never auto-applies a properly signed proposal that is older than ten minutes", async () => {
+    const old = await proposal({ proposedAt: NOW - ACTION_PROPOSAL_MAX_AGE_MS - 1 });
+    expect(await decide(old)).toMatchObject({
+      decision: "pending_approval",
+      reason: "STALE_PROPOSAL",
+    });
+    const fresh = await proposal({ proposedAt: NOW - ACTION_PROPOSAL_MAX_AGE_MS + 1_000 });
+    expect(await decide(fresh)).toMatchObject({ decision: "approve" });
+  });
+
+  it("flags rollbacks with isProposalRollback", () => {
+    expect(isProposalRollback(5, 5)).toBe(true);
+    expect(isProposalRollback(4, 5)).toBe(true);
+    expect(isProposalRollback(6, 5)).toBe(false);
   });
 
   it("falls back to local approval for every way the signature can be wrong", async () => {

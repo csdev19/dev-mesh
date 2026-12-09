@@ -271,6 +271,29 @@ describe("proposeActionEdit", () => {
       nowMs: NOW + 1_000,
     });
     expect(verdict.decision).toBe("approve");
+
+    // The signature also binds the slug: Convex cannot file this edit under another one.
+    const rebound = await verifyActionProposal({
+      proposal: {
+        workspaceId: "ws_1",
+        actionId: action.id,
+        targetDeviceId: "dev_host",
+        proposerDeviceId: "dev_me",
+        definition: { ...built.definition, slug: "other-slug" },
+        versionHash: sent.versionHash,
+        proposerSignature: sent.proposerSignature,
+        proposedAt: sent.proposedAt,
+      },
+      localApprovedAction: null,
+      ownerPublicKeys: [
+        { deviceId: "dev_me", signPublicKey: owner.signPublicKey as string, role: "owner" },
+      ],
+      policy: { ...DEFAULT_HOST_POLICY, trustOwners: true, allowedCwdPrefixes: ["/home/dev/work"] },
+      workspaceId: "ws_1",
+      runnerDeviceId: "dev_host",
+      nowMs: NOW + 1_000,
+    });
+    expect(rebound).toMatchObject({ decision: "pending_approval", reason: "BAD_SIGNATURE" });
   });
 
   it("refuses guests and runners without calling the control plane", async () => {

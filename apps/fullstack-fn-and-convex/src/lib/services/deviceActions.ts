@@ -11,6 +11,7 @@ import {
   revokeDevice,
   rotateWorkspaceKey,
   sendInboxItem,
+  proposalFieldsOf,
   signActionProposal,
   toggleInboxItemPin,
   triggerActionRun,
@@ -202,7 +203,7 @@ export function createDeviceActions(deps: DeviceActionsDeps) {
 
     /**
      * Proposes an edit of an action on ANOTHER host. The proposal carries an
-     * Ed25519 `proposerSignature` over the new version hash, which a host with
+     * Ed25519 `proposerSignature` (`action-proposal/v2`) over the new version hash plus the slug, label and presets, which a host with
      * `--trust-owners` can verify; otherwise the edit waits in `pending_approval`
      * until `dev-mesh approve` runs on that host. Owner only.
      */
@@ -229,6 +230,8 @@ export function createDeviceActions(deps: DeviceActionsDeps) {
           proposerDeviceId: credentials.deviceId,
           versionHash,
           issuedAt: proposedAt,
+          // Signed too: the host writes these fields under the signed slug.
+          ...proposalFieldsOf(definition.data),
         });
         if (signature.error) return { data: null, error: signature.error };
         return plane.proposeRemoteEdit(await authFor(local), {

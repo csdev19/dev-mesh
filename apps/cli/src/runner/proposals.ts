@@ -79,6 +79,17 @@ export class ProposalSync {
     }
     if (row.approvalStatus !== "pending_approval") return;
 
+    if (local !== null && local.actionId !== undefined && local.actionId !== row.id) {
+      const key = `${row.id}:bound`;
+      if (!this.announced.has(key)) {
+        this.announced.add(key);
+        this.log.warn(
+          `action "${row.slug}": the control plane lists it under another id than the one bound here; ignoring it`,
+        );
+      }
+      return;
+    }
+    const highWaterMs = await this.deps.actions.proposalMark(credentials.deviceId, row.id);
     const decision = await verifyActionProposal({
       proposal: {
         workspaceId: credentials.workspaceId,
@@ -106,22 +117,23 @@ export class ProposalSync {
       workspaceId: credentials.workspaceId,
       runnerDeviceId: credentials.deviceId,
       nowMs: this.deps.now(),
+      highWaterMs,
     });
 
     if (decision.decision === "approve") {
-      // Re-derive from the verified row, never from anything else.
-      if ((await computeActionVersionHash(row)) !== decision.versionHash) return;
-      await this.deps.actions.approve(
-        { ...row, presets: row.presets },
-        { actionId: row.id, lastProposalIssuedAt: row.proposedAt },
-      );
+      // Write exactly what was verified and signed, under the SIGNED slug.
+      if ((await computeActionVersionHash(decision.definition)) !== decision.versionHash) return;
+      await this.deps.actions.approve(decision.definition, {
+        actionId: row.id,
+        proposal: { hostDeviceId: credentials.deviceId, proposedAt: row.proposedAt as number },
+      });
       const set = await this.deps.plane.setApprovalStatus(auth, {
         actionId: row.id,
         versionHash: decision.versionHash,
         status: "approved",
       });
       this.log.info(
-        `action "${row.slug}": applied an owner-signed edit (trustOwners), now ${decision.versionHash.slice(0, 12)}${set.error ? " (could not tell the control plane yet)" : ""}`,
+        `action "${decision.definition.slug}": applied an owner-signed edit (trustOwners), now ${decision.versionHash.slice(0, 12)}${set.error ? " (could not tell the control plane yet)" : ""}`,
       );
       return;
     }
@@ -131,7 +143,7 @@ export class ProposalSync {
     this.announced.add(key);
     if (decision.decision === "pending_approval") {
       this.log.warn(
-        `action "${row.slug}" was edited remotely and is waiting for approval on this machine: run \`dev-mesh approve ${row.id}\``,
+        `action "${row.slug}" was edited remotely and is waiting for approval on this machine (${decision.reason}): run \`dev-mesh approve ${row.id}\``,
       );
     } else if (decision.decision === "reject") {
       this.log.warn(

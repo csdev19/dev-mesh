@@ -78,7 +78,19 @@ const ActionsFileSchema = z.object({
   version: z.literal(1),
   /** Keyed by slug. */
   actions: z.record(z.string(), z.unknown()),
+  /**
+   * Per-action high-water marks, keyed `<hostDeviceId>:<actionId>`: the newest
+   * `proposedAt` this host applied, approved or published. They outlive the
+   * entry (`actions rm` does not reset them), so a replayed older signed
+   * proposal can never roll an action back.
+   */
+  proposalMarks: z.record(z.string(), z.number().int().nonnegative()).optional(),
 });
+
+/** Key of a high-water mark. */
+export function proposalMarkKey(hostDeviceId: string, actionId: string): string {
+  return `${hostDeviceId}:${actionId}`;
+}
 
 export interface LoadedActions {
   readonly entries: readonly LocalActionEntry[];
@@ -150,10 +162,44 @@ export class ActionsStore {
     return (await computeActionVersionHash(entry.definition)) === entry.approvedVersionHash;
   }
 
-  /** Approves `definition` on this machine (the caller is the human at the keyboard). */
+  /** Newest `proposedAt` applied, approved or published for this action on this host (0 if none). */
+  async proposalMark(hostDeviceId: string, actionId: string): Promise<number> {
+    const raw = await readPrivateFile(this.path);
+    if (raw === undefined) return 0;
+    let json: unknown;
+    try {
+      json = JSON.parse(raw);
+    } catch {
+      return 0;
+    }
+    const file = ActionsFileSchema.safeParse(json);
+    const mark = file.success
+      ? (file.data.proposalMarks?.[proposalMarkKey(hostDeviceId, actionId)] ?? 0)
+      : 0;
+    // Entries written before the marks existed carry their own value.
+    const entry = (await this.load()).entries.find((candidate) => candidate.actionId === actionId);
+    return Math.max(mark, entry?.lastProposalIssuedAt ?? 0);
+  }
+
+  /** Raises the high-water mark (never lowers it). */
+  async recordProposalMark(hostDeviceId: string, actionId: string, at: number): Promise<void> {
+    await this.write((_actions, marks) => {
+      const key = proposalMarkKey(hostDeviceId, actionId);
+      marks[key] = Math.max(marks[key] ?? 0, at);
+    });
+  }
+
+  /**
+   * Approves `definition` on this machine (the caller is the human at the
+   * keyboard, or the verified `trustOwners` path). `proposal` raises the
+   * action's high-water mark in the same write as the entry.
+   */
   async approve(
     definition: ActionDefinition,
-    options: { actionId?: string | undefined; lastProposalIssuedAt?: number | undefined } = {},
+    options: {
+      actionId?: string | undefined;
+      proposal?: { hostDeviceId: string; proposedAt: number } | undefined;
+    } = {},
   ): Promise<LocalActionEntry> {
     const versionHash = await computeActionVersionHash(definition);
     const existing = await this.bySlug(definition.slug);
@@ -166,14 +212,19 @@ export class ActionsStore {
       definition,
       approvedVersionHash: versionHash,
       approvedAt: this.now(),
-      ...(options.lastProposalIssuedAt !== undefined
-        ? { lastProposalIssuedAt: options.lastProposalIssuedAt }
-        : existing?.lastProposalIssuedAt !== undefined
-          ? { lastProposalIssuedAt: existing.lastProposalIssuedAt }
-          : {}),
+      ...(existing?.lastProposalIssuedAt !== undefined
+        ? { lastProposalIssuedAt: existing.lastProposalIssuedAt }
+        : {}),
     };
-    await this.write((actions) => {
+    const markKey =
+      options.proposal !== undefined && entry.actionId !== undefined
+        ? proposalMarkKey(options.proposal.hostDeviceId, entry.actionId)
+        : null;
+    await this.write((actions, marks) => {
       actions[definition.slug] = entry;
+      if (markKey !== null && options.proposal !== undefined) {
+        marks[markKey] = Math.max(marks[markKey] ?? 0, options.proposal.proposedAt);
+      }
     });
     return entry;
   }
@@ -199,17 +250,24 @@ export class ActionsStore {
   }
 
   /** Read-modify-write on the raw map, so entries this version cannot parse are preserved. */
-  private async write(mutate: (actions: Record<string, unknown>) => void): Promise<void> {
+  private async write(
+    mutate: (actions: Record<string, unknown>, marks: Record<string, number>) => void,
+  ): Promise<void> {
     const raw = await readPrivateFile(this.path);
     let actions: Record<string, unknown> = {};
+    let marks: Record<string, number> = {};
     if (raw !== undefined) {
       const file = ActionsFileSchema.safeParse(JSON.parse(raw));
       if (!file.success)
         throw new Error(`${this.path} has an unknown format; refusing to modify it.`);
       actions = { ...file.data.actions };
+      marks = { ...file.data.proposalMarks };
     }
-    mutate(actions);
-    writePrivateFile(this.path, `${JSON.stringify({ version: 1, actions }, null, 2)}\n`);
+    mutate(actions, marks);
+    writePrivateFile(
+      this.path,
+      `${JSON.stringify({ version: 1, actions, proposalMarks: marks }, null, 2)}\n`,
+    );
   }
 }
 
