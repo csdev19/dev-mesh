@@ -193,3 +193,56 @@ describe("syncKey", () => {
     expect(calls.map((c) => c.name)).toEqual(["devices:getMyEncryptedKey"]);
   });
 });
+
+describe("attachTerminal", () => {
+  const input = {
+    targetDeviceId: "dev_host",
+    sessionName: "main",
+    runnerSignPublicKey: "runner-key",
+  };
+
+  it("refuses a guest below the UI without touching the control plane", async () => {
+    const { calls, plane } = setup();
+    const { actions } = actionsFor(guest, plane);
+    expect(actions.can("openTerminal")).toBe(false);
+    const result = await actions.attachTerminal(input);
+    expect(result.data).toBeNull();
+    expect(result.error?.code).toBe("UNAUTHORIZED");
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses a runner device", async () => {
+    const { plane } = setup();
+    const { actions } = actionsFor({ ...guest, role: "runner" }, plane);
+    expect(actions.can("openTerminal")).toBe(false);
+    expect((await actions.attachTerminal(input)).error?.code).toBe("UNAUTHORIZED");
+  });
+
+  it("builds an attach plan for an owner", async () => {
+    const { plane } = setup();
+    const { actions } = actionsFor(owner, plane);
+    expect(actions.can("openTerminal")).toBe(true);
+    const result = await actions.attachTerminal(input);
+    expect(result.error).toBeNull();
+    expect(result.data!.expectedRunnerSignPublicKey).toBe("runner-key");
+    expect(result.data!.roomId).toMatch(/^[A-Za-z0-9_-]{22,128}$/);
+  });
+
+  it("uses the key pinned at pairing and refuses a listing that disagrees with it", async () => {
+    const { plane } = setup();
+    const { actions, keyStore } = actionsFor(owner, plane);
+    const pinnedKey = (await generateSigningKeypair()).publicKey;
+    const pinned = await keyStore.pin({
+      deviceId: "dev_host",
+      name: "goodspeed",
+      role: "runner",
+      signPublicKey: pinnedKey,
+    });
+    expect(pinned.error).toBeNull();
+    const mismatch = await actions.attachTerminal(input);
+    expect(mismatch.data).toBeNull();
+    expect(mismatch.error?.message).toMatch(/pinned/);
+    const match = await actions.attachTerminal({ ...input, runnerSignPublicKey: pinnedKey });
+    expect(match.data!.expectedRunnerSignPublicKey).toBe(pinnedKey);
+  });
+});

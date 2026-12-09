@@ -3,6 +3,7 @@ import type { InboxKind } from "@dev-mesh/domain/schemas";
 import type { DeviceRole } from "@dev-mesh/domain/schemas";
 import type { InboxItemView, UnreadableReason } from "@dev-mesh/application";
 import { canManageInboxItem } from "../roles/gating";
+import { localhostRefOf, matchPreviewHref, type PreviewCardView } from "./previews";
 
 export const KIND_LABEL: Readonly<Record<InboxKind, string>> = {
   url: "url",
@@ -58,6 +59,11 @@ export interface InboxRow {
   readonly sourceName: string | undefined;
   readonly isMine: boolean;
   readonly canManage: boolean;
+  /**
+   * `localhost_url` items only: an https link to the same port on the item's own
+   * host, when that host currently exposes it. Drives the "Open Preview" button.
+   */
+  readonly previewHref: string | null;
 }
 
 export interface Ttl {
@@ -101,6 +107,8 @@ export interface BuildInboxRowsInput {
   readonly deviceNames: ReadonlyMap<string, string>;
   readonly self: { readonly deviceId: string; readonly role: DeviceRole };
   readonly now: number;
+  /** Live previews (already fresh and active); omit to render no "Open Preview" link. */
+  readonly previews?: readonly PreviewCardView[] | undefined;
 }
 
 /**
@@ -134,6 +142,7 @@ export function buildInboxRows(input: BuildInboxRowsInput): InboxRow[] {
         unreadableMessage: UNREADABLE_MESSAGE[item.reason],
         hasSecret: false,
         secretKinds: [],
+        previewHref: null,
       };
     }
     const { text, title } = item.payload;
@@ -149,6 +158,17 @@ export function buildInboxRows(input: BuildInboxRowsInput): InboxRow[] {
       unreadableMessage: undefined,
       hasSecret: secrets.hasSecret,
       secretKinds: secrets.matches,
+      previewHref:
+        item.kind === "localhost_url"
+          ? matchPreviewHref(
+              {
+                ...localhostRefOf(text),
+                sourceDeviceId: source,
+                sourceHost: item.payload.sourceHost,
+              },
+              input.previews ?? [],
+            )
+          : null,
     };
   });
   return rows

@@ -10,6 +10,8 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as ShareTargetRouteImport } from './routes/share-target'
+import { Route as SessionsRouteImport } from './routes/sessions'
+import { Route as PreviewsRouteImport } from './routes/previews'
 import { Route as PairRouteImport } from './routes/pair'
 import { Route as InboxRouteImport } from './routes/inbox'
 import { Route as ActionsRouteImport } from './routes/actions'
@@ -18,6 +20,16 @@ import { Route as IndexRouteImport } from './routes/index'
 const ShareTargetRoute = ShareTargetRouteImport.update({
   id: '/share-target',
   path: '/share-target',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SessionsRoute = SessionsRouteImport.update({
+  id: '/sessions',
+  path: '/sessions',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PreviewsRoute = PreviewsRouteImport.update({
+  id: '/previews',
+  path: '/previews',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PairRoute = PairRouteImport.update({
@@ -46,6 +58,8 @@ export interface FileRoutesByFullPath {
   '/actions': typeof ActionsRoute
   '/inbox': typeof InboxRoute
   '/pair': typeof PairRoute
+  '/previews': typeof PreviewsRoute
+  '/sessions': typeof SessionsRoute
   '/share-target': typeof ShareTargetRoute
 }
 export interface FileRoutesByTo {
@@ -53,6 +67,8 @@ export interface FileRoutesByTo {
   '/actions': typeof ActionsRoute
   '/inbox': typeof InboxRoute
   '/pair': typeof PairRoute
+  '/previews': typeof PreviewsRoute
+  '/sessions': typeof SessionsRoute
   '/share-target': typeof ShareTargetRoute
 }
 export interface FileRoutesById {
@@ -61,14 +77,38 @@ export interface FileRoutesById {
   '/actions': typeof ActionsRoute
   '/inbox': typeof InboxRoute
   '/pair': typeof PairRoute
+  '/previews': typeof PreviewsRoute
+  '/sessions': typeof SessionsRoute
   '/share-target': typeof ShareTargetRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/actions' | '/inbox' | '/pair' | '/share-target'
+  fullPaths:
+    | '/'
+    | '/actions'
+    | '/inbox'
+    | '/pair'
+    | '/previews'
+    | '/sessions'
+    | '/share-target'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/actions' | '/inbox' | '/pair' | '/share-target'
-  id: '__root__' | '/' | '/actions' | '/inbox' | '/pair' | '/share-target'
+  to:
+    | '/'
+    | '/actions'
+    | '/inbox'
+    | '/pair'
+    | '/previews'
+    | '/sessions'
+    | '/share-target'
+  id:
+    | '__root__'
+    | '/'
+    | '/actions'
+    | '/inbox'
+    | '/pair'
+    | '/previews'
+    | '/sessions'
+    | '/share-target'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -76,6 +116,8 @@ export interface RootRouteChildren {
   ActionsRoute: typeof ActionsRoute
   InboxRoute: typeof InboxRoute
   PairRoute: typeof PairRoute
+  PreviewsRoute: typeof PreviewsRoute
+  SessionsRoute: typeof SessionsRoute
   ShareTargetRoute: typeof ShareTargetRoute
 }
 
@@ -86,6 +128,20 @@ declare module '@tanstack/react-router' {
       path: '/share-target'
       fullPath: '/share-target'
       preLoaderRoute: typeof ShareTargetRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/sessions': {
+      id: '/sessions'
+      path: '/sessions'
+      fullPath: '/sessions'
+      preLoaderRoute: typeof SessionsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/previews': {
+      id: '/previews'
+      path: '/previews'
+      fullPath: '/previews'
+      preLoaderRoute: typeof PreviewsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/pair': {
@@ -124,6 +180,8 @@ const rootRouteChildren: RootRouteChildren = {
   ActionsRoute: ActionsRoute,
   InboxRoute: InboxRoute,
   PairRoute: PairRoute,
+  PreviewsRoute: PreviewsRoute,
+  SessionsRoute: SessionsRoute,
   ShareTargetRoute: ShareTargetRoute,
 }
 export const routeTree = rootRouteImport

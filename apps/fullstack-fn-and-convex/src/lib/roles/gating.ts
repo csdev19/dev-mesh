@@ -18,7 +18,10 @@ export type Capability =
   | "viewActions"
   | "editActions"
   | "triggerRun"
-  | "readRunOutput";
+  | "readRunOutput"
+  | "viewSessions"
+  | "viewPreviews"
+  | "openTerminal";
 
 const GUEST: readonly Capability[] = [
   "viewNodes",
@@ -27,6 +30,9 @@ const GUEST: readonly Capability[] = [
   "syncKey",
   // The catalog and run statuses hold no secrets; the output tail may, so it is owner-only.
   "viewActions",
+  // The directories hold pointers (names, ports, URLs), never terminal data or secrets.
+  "viewSessions",
+  "viewPreviews",
 ];
 
 const MATRIX: Readonly<Record<DeviceRole, readonly Capability[]>> = {
@@ -38,6 +44,8 @@ const MATRIX: Readonly<Record<DeviceRole, readonly Capability[]>> = {
     "editActions",
     "triggerRun",
     "readRunOutput",
+    // A terminal is remote code execution on a host: only an owner signs the attach ticket.
+    "openTerminal",
   ],
   // A runner executes work; it does not administer the workspace or trigger runs.
   runner: GUEST,

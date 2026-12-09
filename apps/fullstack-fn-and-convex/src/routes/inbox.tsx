@@ -5,8 +5,15 @@ import { Composer, type ComposerSendInput } from "@/components/Composer";
 import { InboxView } from "@/components/InboxView";
 import { SessionGate } from "@/components/SessionGate";
 import type { ReadySession } from "@/lib/session/SessionProvider";
-import { useDeviceNames, useDevices, useInbox } from "@/lib/session/useLive";
+import {
+  useDeviceNames,
+  useDevices,
+  useInbox,
+  usePresence,
+  usePreviews,
+} from "@/lib/session/useLive";
 import { useNow } from "@/lib/session/useNow";
+import { buildPreviewCards } from "@/lib/views/previews";
 import { buildInboxRows, type InboxFilter, type InboxRow } from "@/lib/views/inbox";
 
 export const Route = createFileRoute("/inbox")({
@@ -25,10 +32,24 @@ function InboxScreen({ session }: { readonly session: ReadySession }) {
   const { actions, credentials } = session;
   const inbox = useInbox(session);
   const devices = useDevices(session);
+  const presence = usePresence(session);
+  const previews = usePreviews(session);
   const deviceNames = useDeviceNames(devices.data);
   const now = useNow(1000);
   const [filter, setFilter] = useState<InboxFilter>("all");
   const [actionError, setActionError] = useState<string | null>(null);
+
+  // Stale previews are dropped against the ticking clock, so a link disappears when its host stops refreshing.
+  const previewCards = useMemo(
+    () =>
+      buildPreviewCards({
+        previews: previews.data ?? [],
+        devices: devices.data ?? [],
+        presence: presence.data ?? [],
+        now,
+      }),
+    [previews.data, devices.data, presence.data, now],
+  );
 
   const rows = useMemo(
     () =>
@@ -37,8 +58,9 @@ function InboxScreen({ session }: { readonly session: ReadySession }) {
         deviceNames,
         self: { deviceId: credentials.deviceId, role: credentials.role },
         now,
+        previews: previewCards,
       }).filter((row) => row.ttl === null || !row.ttl.expired),
-    [inbox.data, deviceNames, credentials.deviceId, credentials.role, now],
+    [inbox.data, deviceNames, credentials.deviceId, credentials.role, now, previewCards],
   );
 
   const itemRef = (row: InboxRow) => ({

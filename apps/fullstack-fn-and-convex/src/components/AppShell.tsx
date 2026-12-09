@@ -30,8 +30,15 @@ const styles = stylex.create({
     color: "var(--foreground)",
     textDecoration: "none",
   },
-  nav: { display: "flex", gap: tokens.space1, marginLeft: "auto" },
+  nav: {
+    display: "flex",
+    gap: tokens.space1,
+    marginLeft: "auto",
+    minWidth: 0,
+    overflowX: "auto",
+  },
   link: {
+    flexShrink: 0,
     display: "inline-flex",
     alignItems: "center",
     minHeight: "2.25rem",
@@ -58,6 +65,8 @@ const NAV = [
   { to: "/", label: "Nodes" },
   { to: "/inbox", label: "Inbox" },
   { to: "/actions", label: "Actions" },
+  { to: "/sessions", label: "Sessions" },
+  { to: "/previews", label: "Previews" },
   { to: "/pair", label: "Pair" },
 ] as const;
 

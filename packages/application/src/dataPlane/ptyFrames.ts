@@ -201,7 +201,7 @@ export function createSecureChannel(input: SecureChannelInput): SecureChannel {
             tagLength: 128,
           },
           input.receiveKey,
-          payload.subarray(1 + SEQ_BYTES),
+          payload.slice(1 + SEQ_BYTES),
         ),
       );
     } catch {

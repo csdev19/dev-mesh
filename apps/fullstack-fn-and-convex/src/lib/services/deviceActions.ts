@@ -40,6 +40,7 @@ import { toLocalCredentials, type WebCredentials } from "../web-keystore/credent
 import type { WebKeyStore } from "../web-keystore/keyStore";
 import { asCredentialStore, asTrustStore } from "../web-keystore/portAdapters";
 import { sanitizeRunOutput, type RunOutputResult } from "../views/runOutput";
+import { createAttachPlan, type AttachPlan } from "../dataPlane/attach";
 
 export interface DeviceActionsDeps {
   readonly credentials: WebCredentials;
@@ -270,6 +271,34 @@ export function createDeviceActions(deps: DeviceActionsDeps) {
         ? { kind: "none" }
         : { kind: "text", text: sanitizeRunOutput(opened.data) };
     },
+
+    // -- Terminal (owner) ----------------------------------------------------------
+    /**
+     * Prepares one terminal attach: the opaque room id, this browser's identity and
+     * a minter for single-use attach tickets signed with its owner key. A guest or
+     * runner is refused here, before any key is read, so a terminal button that is
+     * not rendered is not callable either. When this browser pinned the host's key
+     * at pairing, that pin, not the control plane's listing, is what the host must
+     * prove; a listing that disagrees with the pin is refused.
+     */
+    attachTerminal: (input: {
+      readonly targetDeviceId: string;
+      readonly sessionName: string;
+      readonly runnerSignPublicKey: string;
+    }): Promise<AppResult<AttachPlan>> =>
+      guarded("openTerminal", async () => {
+        const pinned = await trust.get(input.targetDeviceId);
+        if (pinned !== null && pinned.signPublicKey !== input.runnerSignPublicKey) {
+          return refuse("The host's key differs from the one pinned at pairing. Not attaching.");
+        }
+        return createAttachPlan({
+          credentials,
+          targetDeviceId: input.targetDeviceId,
+          sessionName: input.sessionName,
+          runnerSignPublicKey: pinned?.signPublicKey ?? input.runnerSignPublicKey,
+          ...(deps.now ? { now: deps.now } : {}),
+        });
+      }),
 
     // -- Inbox (every role) ------------------------------------------------------
     sendInbox: (input: SendFromComposerInput): Promise<AppResult<SendInboxItemOutput>> =>

@@ -8,8 +8,17 @@ const OWNER_ONLY: Capability[] = [
   "editActions",
   "triggerRun",
   "readRunOutput",
+  "openTerminal",
 ];
-const EVERYONE: Capability[] = ["viewNodes", "sendInbox", "copyInbox", "syncKey", "viewActions"];
+const EVERYONE: Capability[] = [
+  "viewNodes",
+  "sendInbox",
+  "copyInbox",
+  "syncKey",
+  "viewActions",
+  "viewSessions",
+  "viewPreviews",
+];
 
 describe("role matrix", () => {
   it("lets an owner do everything", () => {

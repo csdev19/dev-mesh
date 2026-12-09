@@ -1,5 +1,6 @@
 import type { InboxItemView } from "@dev-mesh/application";
 import { describe, expect, it } from "vitest";
+import type { PreviewCardView } from "./previews";
 import { buildInboxRows, filterOptions, filterRows, formatTtl, ttlOf } from "./inbox";
 
 const NOW = 1_800_000_000_000;
@@ -159,5 +160,64 @@ describe("filters", () => {
       { filter: "url", label: "url", count: 1 },
       { filter: "command", label: "command", count: 2 },
     ]);
+  });
+});
+
+describe("Open Preview on localhost_url items", () => {
+  const card: PreviewCardView = {
+    id: "p1",
+    deviceId: "gs",
+    hostName: "goodspeed",
+    hostOnline: true,
+    port: 3000,
+    label: "app",
+    projectTag: undefined,
+    transport: "tailscale_serve",
+    transportLabel: "Tailscale",
+    href: "https://goodspeed.tail1234.ts.net",
+    updatedAt: NOW,
+    lastSeenLabel: "now",
+  };
+  const rowFor = (text: string, extra: Partial<InboxItemView> = {}, previews = [card]) =>
+    buildInboxRows({
+      items: [readable("1", text, { kind: "localhost_url", ...extra })],
+      deviceNames: names,
+      self,
+      now: NOW,
+      previews,
+    })[0]!;
+
+  it("links a localhost URL whose port a preview of the source host exposes", () => {
+    expect(rowFor("http://localhost:3000/docs").previewHref).toBe(
+      "https://goodspeed.tail1234.ts.net/docs",
+    );
+  });
+
+  it("does not link another port, another host, or other kinds of item", () => {
+    expect(rowFor("http://localhost:4000/").previewHref).toBeNull();
+    expect(rowFor("http://localhost:3000/", { sourceDeviceId: "me" }).previewHref).toBeNull();
+    expect(rowFor("http://localhost:3000/", { kind: "note" }).previewHref).toBeNull();
+    expect(rowFor("http://localhost:3000/", {}, []).previewHref).toBeNull();
+  });
+
+  it("never links an unreadable item", () => {
+    const [row] = buildInboxRows({
+      items: [
+        {
+          id: "u",
+          kind: "localhost_url",
+          keyVersion: 1,
+          pinned: false,
+          createdAt: NOW,
+          readable: false,
+          reason: "unknown_key_version",
+        } as InboxItemView,
+      ],
+      deviceNames: names,
+      self,
+      now: NOW,
+      previews: [card],
+    });
+    expect(row?.previewHref).toBeNull();
   });
 });
