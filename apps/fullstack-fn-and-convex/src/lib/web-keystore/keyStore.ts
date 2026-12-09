@@ -20,6 +20,8 @@ export interface KeyValueStorage {
 
 export const CREDENTIALS_KEY = "credentials";
 export const TRUST_KEY = "trust";
+/** Host signing keys seen on a first terminal attach; never treated as a verified pairing pin. */
+export const HOST_KEYS_KEY = "hostKeys";
 
 export type KeyStoreResult<T> =
   | { readonly data: T; readonly error: null }
@@ -39,6 +41,10 @@ const PinnedDeviceSchema = z.object({
   exchangePublicKey: Base64UrlSchema.optional(),
 });
 const TrustRecordSchema = z.record(z.string(), PinnedDeviceSchema);
+const HostKeyRecordSchema = z.record(
+  z.string(),
+  z.object({ signPublicKey: Base64UrlSchema, firstSeenAt: z.number() }),
+);
 
 /**
  * Typed access to the browser device's secrets: its credentials (role, workspace
@@ -53,6 +59,21 @@ export interface WebKeyStore {
   save(credentials: unknown): Promise<KeyStoreResult<WebCredentials>>;
   getPin(deviceId: string): Promise<PinnedDevice | null>;
   pin(device: PinnedDevice): Promise<KeyStoreResult<PinnedDevice>>;
+  /**
+   * The host signing key remembered from the first terminal attach to `deviceId` in
+   * `workspaceId` (trust on first use). Separate from {@link getPin}: nobody verified it.
+   */
+  getHostKey(workspaceId: string, deviceId: string): Promise<string | null>;
+  /**
+   * Remembers a host key on first use. Never overwrites: a different key already stored
+   * is an error, so a changed key can only be cleared by re-pairing or signing out.
+   */
+  pinHostKey(
+    workspaceId: string,
+    deviceId: string,
+    signPublicKey: string,
+    now: number,
+  ): Promise<KeyStoreResult<string>>;
   /** Forgets the credentials and every pin. Best effort; never throws. */
   clear(): Promise<void>;
   /** {@link clear}, then drops the database itself. The sign-out path. */
@@ -78,8 +99,20 @@ export function createWebKeyStore(storage: KeyValueStorage): WebKeyStore {
     return parsed.success ? (parsed.data as Record<string, PinnedDevice>) : {};
   };
 
+  const readHostKeys = async (): Promise<Record<string, { signPublicKey: string }>> => {
+    let raw: unknown;
+    try {
+      raw = await storage.get(HOST_KEYS_KEY);
+    } catch {
+      return {};
+    }
+    const parsed = HostKeyRecordSchema.safeParse(raw);
+    return parsed.success ? parsed.data : {};
+  };
+  const hostKeyId = (workspaceId: string, deviceId: string) => `${workspaceId}/${deviceId}`;
+
   const clear = async () => {
-    for (const key of [CREDENTIALS_KEY, TRUST_KEY]) {
+    for (const key of [CREDENTIALS_KEY, TRUST_KEY, HOST_KEYS_KEY]) {
       try {
         await storage.delete(key);
       } catch {
@@ -148,6 +181,37 @@ export function createWebKeyStore(storage: KeyValueStorage): WebKeyStore {
         return { data: null, error: storageError(error, "Could not write the trust pin") };
       }
       return { data: parsed.data as PinnedDevice, error: null };
+    },
+
+    async getHostKey(workspaceId, deviceId) {
+      return (await readHostKeys())[hostKeyId(workspaceId, deviceId)]?.signPublicKey ?? null;
+    },
+
+    async pinHostKey(workspaceId, deviceId, signPublicKey, now) {
+      const parsed = Base64UrlSchema.safeParse(signPublicKey);
+      if (!parsed.success) {
+        return {
+          data: null,
+          error: { code: "INVALID_CREDENTIALS", message: "The host key is not valid." },
+        };
+      }
+      try {
+        const keys = await readHostKeys();
+        const id = hostKeyId(workspaceId, deviceId);
+        const existing = keys[id]?.signPublicKey;
+        if (existing !== undefined) {
+          return existing === signPublicKey
+            ? { data: signPublicKey, error: null }
+            : {
+                data: null,
+                error: { code: "INVALID_CREDENTIALS", message: "A different host key is pinned." },
+              };
+        }
+        await storage.set(HOST_KEYS_KEY, { ...keys, [id]: { signPublicKey, firstSeenAt: now } });
+      } catch (error) {
+        return { data: null, error: storageError(error, "Could not write the host key") };
+      }
+      return { data: signPublicKey, error: null };
     },
 
     clear,

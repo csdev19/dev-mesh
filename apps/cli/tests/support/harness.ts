@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runCli } from "../../src/index";
 import type { CliContext, CliIo, DaemonTuning } from "../../src/context";
+import type { DataPlaneRuntime } from "../../src/dataPlane/runtime";
 import type { ClipboardService } from "../../src/platform/clipboard";
 import type { GitContext } from "../../src/platform/git";
 import type { ConvexLike } from "../../src/transport/convexClient";
@@ -85,6 +86,8 @@ export class TestDevice {
   daemonTuning: Partial<DaemonTuning> | undefined;
   /** When set, every query result is passed through it (a hostile control plane). */
   tap: ResultTap | undefined;
+  /** Fakes for tmux, tailscale, PTY and relay; absent means the real ones. */
+  dataPlane: Partial<DataPlaneRuntime> | undefined;
   /** What `platform.cwd()` returns. */
   cwd = "/work/project";
 
@@ -116,6 +119,7 @@ export class TestDevice {
       pollIntervalMs: 0,
       ...(this.shutdown !== undefined ? { shutdown: this.shutdown } : {}),
       ...(this.daemonTuning !== undefined ? { daemonTuning: this.daemonTuning } : {}),
+      ...(this.dataPlane !== undefined ? { dataPlane: this.dataPlane } : {}),
       now: () => Date.now(),
       hostProfile: () => ({ name: this.label, platform: "linux", arch: "x86_64" }),
       platform: {

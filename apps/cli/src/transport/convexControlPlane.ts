@@ -93,6 +93,53 @@ const DeviceTelemetryViewSchema = z.object({
     .optional(),
 });
 
+const DirectoryTransportSchema = z.enum(["tailscale_serve", "e2ee_relay"]);
+const SessionRowSchema = z.object({
+  id: z.string(),
+  deviceId: z.string(),
+  tmuxName: z.string(),
+  windows: z.number(),
+  attachedClients: z.number(),
+  transport: DirectoryTransportSchema,
+  endpointUrl: z.string(),
+  updatedAt: z.number(),
+});
+const PreviewRowSchema = z.object({
+  id: z.string(),
+  deviceId: z.string(),
+  localPort: z.number(),
+  label: z.string(),
+  projectTag: z.string().optional(),
+  transport: DirectoryTransportSchema,
+  httpsUrl: z.string(),
+  active: z.boolean(),
+  updatedAt: z.number(),
+});
+const CountsSchema = z.object({ count: z.number(), removed: z.number() });
+const RemovedSchema = z.object({ removed: z.number() });
+
+/** A tmux session pointer a host publishes (no PTY byte ever enters Convex). */
+export interface SessionPointer {
+  readonly tmuxName: string;
+  readonly windows: number;
+  readonly attachedClients: number;
+  readonly transport: "tailscale_serve" | "e2ee_relay";
+  readonly endpointUrl: string;
+}
+/** A session row as the directory lists it. */
+export type SessionRow = z.infer<typeof SessionRowSchema>;
+/** A preview a host publishes. */
+export interface PreviewPointer {
+  readonly localPort: number;
+  readonly label: string;
+  readonly projectTag?: string | undefined;
+  readonly transport: "tailscale_serve" | "e2ee_relay";
+  readonly httpsUrl: string;
+  readonly active?: boolean | undefined;
+}
+/** A preview row as the directory lists it. */
+export type PreviewRow = z.infer<typeof PreviewRowSchema>;
+
 /** Presence of one device, as `presence.list` reports it. */
 export type PresenceEntry = z.infer<typeof PresenceEntrySchema>;
 /** The last telemetry snapshot a device stored, as `devices.list` reports it. */
@@ -139,6 +186,18 @@ const api = {
     complete: mutation("actionRuns:complete"),
     listQueuedForTarget: query("actionRuns:listQueuedForTarget"),
     listRecent: query("actionRuns:listRecent"),
+  },
+  sessions: {
+    replaceForDevice: mutation("sessions:replaceForDevice"),
+    clearForDevice: mutation("sessions:clearForDevice"),
+    list: query("sessions:list"),
+  },
+  previews: {
+    upsert: mutation("previews:upsert"),
+    deactivate: mutation("previews:deactivate"),
+    replaceForDevice: mutation("previews:replaceForDevice"),
+    clearForDevice: mutation("previews:clearForDevice"),
+    list: query("previews:list"),
   },
   pairingSessions: {
     open: mutation("pairingSessions:open"),
@@ -751,6 +810,137 @@ export class ConvexControlPlane
         return byDevice;
       },
       "device list",
+    );
+  }
+
+  // -- Data-plane directory (sessions and previews; metadata pointers only) --
+
+  /** Replaces this device's whole session directory with `sessions`. */
+  replaceSessions(
+    auth: DeviceAuth,
+    sessions: readonly SessionPointer[],
+  ): MeshResult<{ count: number; removed: number }> {
+    return call(
+      this.convex.mutation(api.sessions.replaceForDevice, {
+        ...authArgs(auth),
+        sessions: sessions.map((s) => ({ ...s })),
+      }),
+      (data) => {
+        const parsed = CountsSchema.safeParse(data);
+        return parsed.success ? parsed.data : null;
+      },
+      "session snapshot result",
+    );
+  }
+
+  /** Removes every session row of this device (daemon shutdown). Idempotent. */
+  clearSessions(auth: DeviceAuth): MeshResult<{ removed: number }> {
+    return call(
+      this.convex.mutation(api.sessions.clearForDevice, authArgs(auth)),
+      (data) => {
+        const parsed = RemovedSchema.safeParse(data);
+        return parsed.success ? parsed.data : null;
+      },
+      "session clear result",
+    );
+  }
+
+  listSessions(
+    auth: DeviceAuth,
+    options: { readonly deviceId?: string | undefined; readonly includeStale?: boolean } = {},
+  ): MeshResult<SessionRow[]> {
+    return call<unknown[], SessionRow[]>(
+      this.convex.query(api.sessions.list, {
+        ...authArgs(auth),
+        ...defined({ deviceId: options.deviceId, includeStale: options.includeStale }),
+      }),
+      (rows) => {
+        const parsed = rows.map((row) => SessionRowSchema.safeParse(row));
+        return parsed.every((row) => row.success)
+          ? parsed.map((row) => (row as { data: SessionRow }).data)
+          : null;
+      },
+      "session list",
+    );
+  }
+
+  upsertPreview(auth: DeviceAuth, preview: PreviewPointer): MeshResult<PreviewRow> {
+    return call(
+      this.convex.mutation(api.previews.upsert, {
+        ...authArgs(auth),
+        preview: defined({ ...preview }),
+      }),
+      (data) => {
+        const parsed = PreviewRowSchema.safeParse(data);
+        return parsed.success ? parsed.data : null;
+      },
+      "preview",
+    );
+  }
+
+  deactivatePreview(auth: DeviceAuth, localPort: number): MeshResult<PreviewRow> {
+    return call(
+      this.convex.mutation(api.previews.deactivate, { ...authArgs(auth), localPort }),
+      (data) => {
+        const parsed = PreviewRowSchema.safeParse(data);
+        return parsed.success ? parsed.data : null;
+      },
+      "preview",
+    );
+  }
+
+  replacePreviews(
+    auth: DeviceAuth,
+    previews: readonly PreviewPointer[],
+  ): MeshResult<{ count: number; removed: number }> {
+    return call(
+      this.convex.mutation(api.previews.replaceForDevice, {
+        ...authArgs(auth),
+        previews: previews.map((p) => defined({ ...p })),
+      }),
+      (data) => {
+        const parsed = CountsSchema.safeParse(data);
+        return parsed.success ? parsed.data : null;
+      },
+      "preview snapshot result",
+    );
+  }
+
+  clearPreviews(auth: DeviceAuth): MeshResult<{ removed: number }> {
+    return call(
+      this.convex.mutation(api.previews.clearForDevice, authArgs(auth)),
+      (data) => {
+        const parsed = RemovedSchema.safeParse(data);
+        return parsed.success ? parsed.data : null;
+      },
+      "preview clear result",
+    );
+  }
+
+  listPreviews(
+    auth: DeviceAuth,
+    options: {
+      readonly deviceId?: string | undefined;
+      readonly includeStale?: boolean;
+      readonly includeInactive?: boolean;
+    } = {},
+  ): MeshResult<PreviewRow[]> {
+    return call<unknown[], PreviewRow[]>(
+      this.convex.query(api.previews.list, {
+        ...authArgs(auth),
+        ...defined({
+          deviceId: options.deviceId,
+          includeStale: options.includeStale,
+          includeInactive: options.includeInactive,
+        }),
+      }),
+      (rows) => {
+        const parsed = rows.map((row) => PreviewRowSchema.safeParse(row));
+        return parsed.every((row) => row.success)
+          ? parsed.map((row) => (row as { data: PreviewRow }).data)
+          : null;
+      },
+      "preview list",
     );
   }
 }

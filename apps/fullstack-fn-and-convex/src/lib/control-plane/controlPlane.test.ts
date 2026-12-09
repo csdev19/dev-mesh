@@ -264,6 +264,51 @@ describe("presence and live subscriptions", () => {
     ]);
   });
 
+  it("delivers session and preview directory rows, dropping a malformed row on its own", () => {
+    const { convex, subscriptions } = watchable();
+    const plane = createWebControlPlane(convex);
+    const sessions: { data: unknown }[] = [];
+    const previews: { data: unknown }[] = [];
+    plane.watchSessions(auth, (r) => sessions.push(r));
+    plane.watchPreviews(auth, (r) => previews.push(r));
+    expect(subscriptions.map((s) => s.name)).toEqual(["sessions:list", "previews:list"]);
+    expect(subscriptions[0]!.args).toEqual(auth);
+
+    const session = {
+      id: "s1",
+      deviceId: "d1",
+      tmuxName: "main",
+      windows: 2,
+      attachedClients: 0,
+      transport: "tailscale_serve",
+      endpointUrl: "wss://h.tail1.ts.net/mesh-pty",
+      updatedAt: 5,
+    };
+    subscriptions[0]!.next(ok([session, { ...session, id: "s2", transport: "carrier-pigeon" }]));
+    expect(sessions[0]!.data).toEqual([session]);
+
+    const preview = {
+      id: "p1",
+      deviceId: "d1",
+      localPort: 3000,
+      label: "app",
+      transport: "e2ee_relay",
+      httpsUrl: "https://relay.example.com/p/1",
+      active: true,
+      updatedAt: 5,
+    };
+    subscriptions[1]!.next(ok([preview, { id: "p2" }]));
+    expect(previews[0]!.data).toEqual([preview]);
+  });
+
+  it("lists the directory with a one-shot query", async () => {
+    const { convex, calls } = fakeConvex(() => ok([]));
+    const plane = createWebControlPlane(convex);
+    expect((await plane.listSessions(auth)).data).toEqual([]);
+    expect((await plane.listPreviews(auth)).data).toEqual([]);
+    expect(calls.map((c) => c.name)).toEqual(["sessions:list", "previews:list"]);
+  });
+
   it("watches the inbox and the pending device with the right arguments", () => {
     const { convex, subscriptions } = watchable();
     const plane = createWebControlPlane(convex);

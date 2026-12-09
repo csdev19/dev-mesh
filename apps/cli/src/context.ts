@@ -1,6 +1,7 @@
 import { hostname } from "node:os";
 import type { DeviceProfile } from "@dev-mesh/application";
 import type { Platform } from "@dev-mesh/domain/schemas";
+import type { DataPlaneRuntime } from "./dataPlane/runtime";
 import type { PlatformServices } from "./platform";
 import type { ConvexConnector } from "./transport/convexClient";
 
@@ -55,6 +56,8 @@ export interface CliContext {
   readonly hostProfile: () => DeviceProfile;
   /** Clipboard, stdin, git and host probes; tests inject fakes (no real clipboard in CI). */
   readonly platform: PlatformServices;
+  /** Overrides of tmux, tailscale, PTY and relay access; tests inject fakes. Real ones when absent. */
+  readonly dataPlane?: Partial<DataPlaneRuntime> | undefined;
 }
 
 const PLATFORMS: Readonly<Record<string, Platform>> = {

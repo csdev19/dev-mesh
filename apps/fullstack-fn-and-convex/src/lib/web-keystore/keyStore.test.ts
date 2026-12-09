@@ -172,15 +172,32 @@ describe("trust pins", () => {
   });
 });
 
+describe("host keys seen on first attach", () => {
+  it("keeps the first key per workspace and device and refuses a different one", async () => {
+    const store = createWebKeyStore(createMemoryStorage());
+    expect(await store.getHostKey("ws_1", "dev_host")).toBeNull();
+    expect((await store.pinHostKey("ws_1", "dev_host", pin.signPublicKey, 1)).error).toBeNull();
+    // Re-pinning the same key is harmless; a different key never replaces it.
+    expect((await store.pinHostKey("ws_1", "dev_host", pin.signPublicKey, 2)).error).toBeNull();
+    const other = await store.pinHostKey("ws_1", "dev_host", "other-key_123", 3);
+    expect(other.error?.code).toBe("INVALID_CREDENTIALS");
+    expect(await store.getHostKey("ws_1", "dev_host")).toBe(pin.signPublicKey);
+    expect(await store.getHostKey("ws_2", "dev_host")).toBeNull();
+    expect(await store.getPin("dev_host")).toBeNull();
+  });
+});
+
 describe("wipe", () => {
   it("clears credentials and pins", async () => {
     const storage = createMemoryStorage();
     const store = createWebKeyStore(storage);
     await store.save(owner);
     await store.pin(pin);
+    await store.pinHostKey("ws_1", "dev_host", pin.signPublicKey, 1);
     await store.clear();
     expect(await store.load()).toBeNull();
     expect(await store.getPin("dev_owner")).toBeNull();
+    expect(await store.getHostKey("ws_1", "dev_host")).toBeNull();
   });
 
   it("deletes the whole IndexedDB database, not only the known keys", async () => {

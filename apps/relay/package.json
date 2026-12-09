@@ -1,0 +1,31 @@
+{
+  "name": "@dev-mesh/relay",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Zero-knowledge WebSocket relay (Cloudflare Worker + Durable Object) for the Dev Mesh data plane",
+  "type": "module",
+  "scripts": {
+    "build": "varlock-wrangler deploy --dry-run --outdir dist",
+    "dev": "varlock-wrangler dev",
+    "deploy": "varlock-wrangler deploy",
+    "env:generate": "varlock codegen",
+    "check-types": "tsc --noEmit",
+    "lint": "oxlint src",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@varlock/cloudflare-integration": "catalog:",
+    "varlock": "catalog:"
+  },
+  "devDependencies": {
+    "@dev-mesh/application": "workspace:*",
+    "@dev-mesh/config": "workspace:*",
+    "@dev-mesh/crypto": "workspace:*",
+    "@types/bun": "catalog:",
+    "@types/node": "^22.14.1",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "wrangler": "catalog:"
+  },
+  "packageManager": "bun@1.3.4"
+}

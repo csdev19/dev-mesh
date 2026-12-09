@@ -27,6 +27,7 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set([
   "json",
   "trust-owners",
   "max-runs",
+  "path",
   // Repeatable:
   "arg",
   "var",
@@ -55,6 +56,9 @@ const SWITCH_FLAGS: ReadonlySet<string> = new Set([
   "h",
   "stdout",
   "wait",
+  "allow-privileged",
+  "local",
+  "all",
 ]);
 
 /**

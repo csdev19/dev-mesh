@@ -1,0 +1,59 @@
+{
+  "name": "@dev-mesh/mcp",
+  "version": "0.1.0",
+  "description": "Local stdio MCP server that lets coding agents use Dev Mesh: list nodes, read and send the E2EE inbox, and run already-approved actions.",
+  "keywords": [
+    "dev-mesh",
+    "mcp",
+    "model-context-protocol"
+  ],
+  "license": "MIT",
+  "bin": {
+    "dev-mesh-mcp": "./dist/bin.mjs"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "type": "module",
+  "main": "./dist/index.mjs",
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": "./dist/index.mjs",
+      "./package.json": "./package.json"
+    }
+  },
+  "scripts": {
+    "build": "tsdown",
+    "clean": "rm -rf dist",
+    "check-types": "tsc --noEmit",
+    "lint": "oxlint src tests",
+    "lint:fix": "oxlint --fix src tests",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@dev-mesh/application": "workspace:*",
+    "@dev-mesh/crypto": "workspace:*",
+    "@dev-mesh/domain": "workspace:*",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "convex": "catalog:",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@convex-dev/presence": "0.4.1",
+    "@convex-dev/rate-limiter": "0.4.3",
+    "@dev-mesh/config": "workspace:*",
+    "@edge-runtime/vm": "5.0.0",
+    "@types/node": "^22.14.1",
+    "convex-test": "0.0.76",
+    "tsdown": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:"
+  },
+  "packageManager": "bun@1.3.4"
+}

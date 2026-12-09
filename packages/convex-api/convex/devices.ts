@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { mutation, query } from "./_generated/server";
 import { requireDevice, requireOwner } from "./lib/auth";
+import { deleteDeviceDirectory } from "./lib/dataPlaneRules";
 import { attempt, MeshFailure, resultOf } from "./lib/errors";
 import { decideTelemetry, toSnapshot, validateTelemetry } from "./lib/telemetryRules";
 import { requireKeyVersion, requireSealed } from "./lib/validation";
@@ -27,7 +28,8 @@ export const list = query({
 /**
  * Owner-only. Sets `revokedAt`: the device's token is rejected on its very
  * next call. Idempotent. The last active owner cannot be revoked, and live
- * pairing sessions opened by the revoked device are cancelled.
+ * pairing sessions opened by the revoked device are cancelled. Its published
+ * session and preview directory rows are deleted.
  */
 export const revoke = mutation({
   args: { workspaceId: v.string(), tokenHash: v.string(), deviceId: v.string() },
@@ -55,6 +57,8 @@ export const revoke = mutation({
 
       const now = Date.now();
       await ctx.db.patch(target._id, { revokedAt: now, pendingKey: undefined });
+      // Its session and preview pointers must not outlive it.
+      await deleteDeviceDirectory(ctx, workspace._id, target._id);
       for (const status of ["open", "pending"] as const) {
         const sessions = await ctx.db
           .query("pairingSessions")

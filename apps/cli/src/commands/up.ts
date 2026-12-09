@@ -1,6 +1,7 @@
 import type { ParsedArgs } from "../args";
 import { DEFAULT_DAEMON_TUNING, type CliContext, type DaemonTuning } from "../context";
 import { startPresence } from "../daemon/presence";
+import { startDataPlane, type DataPlaneHandle } from "../dataPlane/daemon";
 import { ActionRunner, type RunnerLogger } from "../runner/actionRunner";
 import { InflightStore } from "../runner/inflight";
 import { ProposalSync } from "../runner/proposals";
@@ -15,6 +16,7 @@ import {
   trustStore,
   usageError,
 } from "./common";
+import { runtimeOf } from "./expose";
 
 /** Sleeps `ms`, or less when `signal` aborts. Never rejects. */
 function pause(ms: number, signal: AbortSignal): Promise<void> {
@@ -205,6 +207,7 @@ export async function upCommand(args: ParsedArgs, ctx: CliContext): Promise<numb
   });
 
   let unsubscribe: (() => void) | null = null;
+  let dataPlane: DataPlaneHandle | null = null;
   const loops: Promise<void>[] = [];
   try {
     await runner.refreshOwners().catch(() => undefined);
@@ -212,6 +215,28 @@ export async function upCommand(args: ParsedArgs, ctx: CliContext): Promise<numb
     await proposals.run().catch(() => undefined);
 
     const auth = await deviceAuth(credentials);
+    // The data plane never blocks or fails the daemon: it starts only when the
+    // host policy enables it, and says why when it cannot.
+    dataPlane = await startDataPlane({
+      plane,
+      auth,
+      credentials,
+      policy,
+      ownerKeys: () => runner.ownerKeys(),
+      nonces: inflight.nonceCache({ ttlMs: 5 * 60_000 }),
+      runtime: runtimeOf(ctx),
+      env: ctx.env,
+      log,
+      now: ctx.now,
+    }).catch((error: unknown) => {
+      log.warn(`data plane: ${error instanceof Error ? error.message : "failed to start"}`);
+      return null;
+    });
+    if (dataPlane !== null) {
+      log.info(`data plane: tmux attach over ${dataPlane.transport}`);
+    } else {
+      log.info("data plane: off (enable it in ~/.dev-mesh/policy.json, see `dataPlane`)");
+    }
     unsubscribe = plane.subscribeQueuedRunRows(
       auth,
       { targetDeviceId: credentials.deviceId },
@@ -246,6 +271,7 @@ export async function upCommand(args: ParsedArgs, ctx: CliContext): Promise<numb
     unsubscribe?.();
     requestStop();
     await Promise.allSettled(loops);
+    await dataPlane?.stop().catch(() => undefined);
     await runner.shutdown();
     await presence.stop();
     await convex.close?.().catch(() => undefined);

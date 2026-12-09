@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import type { Doc } from "../_generated/dataModel";
 import {
   actionApprovalStatusValidator,
+  directoryTransportValidator,
   actionParamValidator,
   actionPresetValidator,
   actionRunStatusValidator,
@@ -223,5 +224,55 @@ export function toPublicActionRun(run: Doc<"actionRuns">, includeOutput: boolean
       : {}),
     ...(run.startedAt !== undefined ? { startedAt: run.startedAt } : {}),
     ...(run.finishedAt !== undefined ? { finishedAt: run.finishedAt } : {}),
+  };
+}
+
+export const publicSessionValidator = v.object({
+  id: v.string(),
+  deviceId: v.string(),
+  tmuxName: v.string(),
+  windows: v.number(),
+  attachedClients: v.number(),
+  transport: directoryTransportValidator,
+  endpointUrl: v.string(),
+  updatedAt: v.number(),
+});
+
+export function toPublicSession(row: Doc<"sessions">) {
+  return {
+    id: row._id as string,
+    deviceId: row.deviceId as string,
+    tmuxName: row.tmuxName,
+    windows: row.windows,
+    attachedClients: row.attachedClients,
+    transport: row.transport,
+    endpointUrl: row.endpointUrl,
+    updatedAt: row.updatedAt,
+  };
+}
+
+export const publicPreviewValidator = v.object({
+  id: v.string(),
+  deviceId: v.string(),
+  localPort: v.number(),
+  label: v.string(),
+  projectTag: v.optional(v.string()),
+  transport: directoryTransportValidator,
+  httpsUrl: v.string(),
+  active: v.boolean(),
+  updatedAt: v.number(),
+});
+
+export function toPublicPreview(row: Doc<"previews">) {
+  return {
+    id: row._id as string,
+    deviceId: row.deviceId as string,
+    localPort: row.localPort,
+    label: row.label,
+    ...(row.projectTag !== undefined ? { projectTag: row.projectTag } : {}),
+    transport: row.transport,
+    httpsUrl: row.httpsUrl,
+    active: row.active,
+    updatedAt: row.updatedAt,
   };
 }

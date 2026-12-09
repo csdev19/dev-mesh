@@ -2,7 +2,12 @@ import { useEffect, useMemo, useState } from "react";
 import type { MeshError } from "@dev-mesh/domain/errors";
 import type { ActionRecord, ActionRun } from "@dev-mesh/domain/schemas";
 import type { AppError, InboxItemView } from "@dev-mesh/application";
-import type { DeviceWithTelemetry, PresenceEntry } from "../control-plane/controlPlane";
+import type {
+  DeviceWithTelemetry,
+  DirectoryPreview,
+  DirectorySession,
+  PresenceEntry,
+} from "../control-plane/controlPlane";
 import type { ReadySession } from "./SessionProvider";
 
 export interface Live<T> {
@@ -46,6 +51,14 @@ export const useDevices = (session: ReadySession): Live<DeviceWithTelemetry[]> =
 
 export const usePresence = (session: ReadySession): Live<PresenceEntry[]> =>
   useSubscription(session, (s, listener) => s.plane.watchPresence(s.auth, listener));
+
+/** The tmux session directory. Rows go stale with time, so views filter them against a clock. */
+export const useSessions = (session: ReadySession): Live<DirectorySession[]> =>
+  useSubscription(session, (s, listener) => s.plane.watchSessions(s.auth, listener));
+
+/** The web preview directory. Same staleness rule as {@link useSessions}. */
+export const usePreviews = (session: ReadySession): Live<DirectoryPreview[]> =>
+  useSubscription(session, (s, listener) => s.plane.watchPreviews(s.auth, listener));
 
 export const useActions = (session: ReadySession): Live<ActionRecord[]> =>
   useSubscription(session, (s, listener) => s.plane.watchActions(s.auth, listener));

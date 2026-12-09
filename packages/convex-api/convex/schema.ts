@@ -23,6 +23,12 @@ export const inboxKindValidator = v.union(
   v.literal("note"),
 );
 
+/** How a browser reaches a host's data plane (ADR 0006). */
+export const directoryTransportValidator = v.union(
+  v.literal("tailscale_serve"),
+  v.literal("e2ee_relay"),
+);
+
 export const pairingStatusValidator = v.union(
   v.literal("open"),
   v.literal("pending"),
@@ -250,4 +256,41 @@ export default defineSchema({
     .index("by_target_issuedAt", ["targetDeviceId", "issuedAt"])
     .index("by_workspace_runId", ["workspaceId", "runId"])
     .index("by_workspace_nonce", ["workspaceId", "nonce"]),
+  /**
+   * Data-plane directory (ADR 0006): which tmux sessions a host exposes and
+   * where to reach them. METADATA POINTERS ONLY: no PTY byte ever enters
+   * Convex. Rows are written by the owning host alone (`sessions.replaceForDevice`).
+   */
+  sessions: defineTable({
+    workspaceId: v.id("workspaces"),
+    deviceId: v.id("devices"),
+    tmuxName: v.string(),
+    windows: v.number(),
+    attachedClients: v.number(),
+    transport: directoryTransportValidator,
+    /** `wss://` pointer; never carries credentials or a query string. */
+    endpointUrl: v.string(),
+    updatedAt: v.number(),
+  })
+    .index("by_workspace_device", ["workspaceId", "deviceId"])
+    .index("by_workspace_updatedAt", ["workspaceId", "updatedAt"]),
+
+  /**
+   * Exposed local web previews (ADR 0006). Same rules as `sessions`: pointers
+   * only, no HTTP body, written by the owning host alone.
+   */
+  previews: defineTable({
+    workspaceId: v.id("workspaces"),
+    deviceId: v.id("devices"),
+    localPort: v.number(),
+    /** Untrusted display text, length-capped and free of control/bidi characters. */
+    label: v.string(),
+    projectTag: v.optional(v.string()),
+    transport: directoryTransportValidator,
+    httpsUrl: v.string(),
+    active: v.boolean(),
+    updatedAt: v.number(),
+  })
+    .index("by_workspace_device", ["workspaceId", "deviceId"])
+    .index("by_workspace_updatedAt", ["workspaceId", "updatedAt"]),
 });

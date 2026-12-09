@@ -110,37 +110,34 @@ export class InflightStore {
   /**
    * Replay memory that survives a restart. The in-memory `minIssuedAtMs` guard
    * alone is bypassable when the clock steps backwards across a restart; a nonce
-   * remembered on disk for at least the run validity closes that. `add` persists
-   * before it answers `added`, so a crash right after cannot forget the nonce.
+   * remembered on disk for at least the run validity closes that.
+   *
+   * `add` persists (atomically: temp file + rename) before it answers `added`,
+   * so a crash right after cannot forget the nonce. Only an `added` rewrites the
+   * file: duplicates, a full cache and the eager pruning of expired entries stay
+   * in memory (expired entries are filtered out again on load), so a flood of
+   * rejected tickets cannot turn into a flood of disk writes.
    */
   nonceCache(options: { readonly ttlMs?: number; readonly maxEntries?: number } = {}): NonceCache {
     const ttlMs = options.ttlMs ?? DEFAULT_NONCE_CACHE_TTL_MS;
     const maxEntries = options.maxEntries ?? PERSISTED_NONCE_ENTRIES;
-    const prune = (nowMs: number): boolean => {
-      let changed = false;
+    /** Drops every expired entry; runs on every lookup so dead entries never hold a slot. */
+    const prune = (nowMs: number): void => {
       for (const [nonce, expiresAt] of this.nonceExpiry) {
-        if (expiresAt > nowMs) continue;
-        this.nonceExpiry.delete(nonce);
-        changed = true;
+        if (expiresAt <= nowMs) this.nonceExpiry.delete(nonce);
       }
-      return changed;
     };
     const has = (nonce: string, nowMs: number): boolean => {
-      const expiresAt = this.nonceExpiry.get(nonce);
-      return expiresAt !== undefined && expiresAt > nowMs;
+      prune(nowMs);
+      return this.nonceExpiry.has(nonce);
     };
     return {
       has,
       add: (nonce, nowMs) => {
-        const pruned = prune(nowMs);
-        if (has(nonce, nowMs)) {
-          if (pruned) this.persist();
-          return "duplicate";
-        }
-        if (this.nonceExpiry.size >= maxEntries) {
-          if (pruned) this.persist();
-          return "full";
-        }
+        prune(nowMs);
+        if (this.nonceExpiry.has(nonce)) return "duplicate";
+        // Fail closed: a full cache of live nonces refuses new ones, it never evicts one.
+        if (this.nonceExpiry.size >= maxEntries) return "full";
         this.nonceExpiry.set(nonce, nowMs + ttlMs);
         this.persist();
         return "added";

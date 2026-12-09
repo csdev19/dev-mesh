@@ -142,6 +142,15 @@ export function InboxItemCard({
               Run action…
             </Button>
           )}
+        {row.previewHref !== null && (
+          <Button
+            size="sm"
+            variant="outline"
+            render={<a href={row.previewHref} target="_blank" rel="noopener noreferrer" />}
+          >
+            Open Preview
+          </Button>
+        )}
         {row.canManage && (
           <>
             <Button

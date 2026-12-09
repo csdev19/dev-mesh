@@ -108,6 +108,8 @@ export const api = {
     complete: mutation("actionRuns:complete"),
     listRecent: query("actionRuns:listRecent"),
   },
+  sessions: { list: query("sessions:list") },
+  previews: { list: query("previews:list") },
   pairingSessions: {
     open: mutation("pairingSessions:open"),
     submitRequest: mutation("pairingSessions:submitRequest"),
@@ -169,6 +171,41 @@ const RunPageSchema = z.object({
   runs: z.array(z.unknown()),
   nextCursor: z.string().optional(),
 });
+
+/** Where a directory row's endpoint lives: Route 1 (Tailscale Serve) or Route 2 (E2EE relay). */
+export const DirectoryTransportSchema = z.enum(["tailscale_serve", "e2ee_relay"]);
+export type DirectoryTransport = z.infer<typeof DirectoryTransportSchema>;
+
+/**
+ * One row of the tmux session directory (`sessions.list`): a POINTER to a
+ * session, never terminal data. The endpoint is untrusted until
+ * `views/sessions` validates it again.
+ */
+export const DirectorySessionSchema = z.object({
+  id: z.string().min(1),
+  deviceId: z.string().min(1),
+  tmuxName: z.string().min(1),
+  windows: z.number(),
+  attachedClients: z.number(),
+  transport: DirectoryTransportSchema,
+  endpointUrl: z.string(),
+  updatedAt: z.number(),
+});
+export type DirectorySession = z.infer<typeof DirectorySessionSchema>;
+
+/** One exposed web preview (`previews.list`); `label` and `projectTag` are untrusted text. */
+export const DirectoryPreviewSchema = z.object({
+  id: z.string().min(1),
+  deviceId: z.string().min(1),
+  localPort: z.number().int(),
+  label: z.string(),
+  projectTag: z.string().optional(),
+  transport: DirectoryTransportSchema,
+  httpsUrl: z.string(),
+  active: z.boolean(),
+  updatedAt: z.number(),
+});
+export type DirectoryPreview = z.infer<typeof DirectoryPreviewSchema>;
 
 type PendingKey = z.infer<typeof PendingKeySchema>;
 
@@ -281,6 +318,21 @@ function parseActions(rows: unknown): ActionRecord[] | null {
   return out;
 }
 
+/** A directory row that fails its schema is dropped: one bad row must not blank the screen. */
+function parseDirectoryRows<T>(schema: z.ZodType<T>) {
+  return (rows: unknown): T[] | null => {
+    if (!Array.isArray(rows)) return null;
+    const out: T[] = [];
+    for (const row of rows) {
+      const parsed = schema.safeParse(row);
+      if (parsed.success) out.push(parsed.data);
+    }
+    return out;
+  };
+}
+const parseSessions = parseDirectoryRows(DirectorySessionSchema);
+const parsePreviews = parseDirectoryRows(DirectoryPreviewSchema);
+
 function parseAction(data: unknown): ActionRecord | null {
   const action = ActionRecordSchema.safeParse(data);
   return action.success ? action.data : null;
@@ -364,6 +416,16 @@ export interface WebControlPlane extends IWorkspaceStore, IPairingPort, IInboxPo
   ): Unsubscribe;
   /** The workspace's action catalog, live (approval status changes appear as hosts approve). */
   watchActions(auth: DeviceAuth, listener: Listener<ActionRecord[]>): Unsubscribe;
+  /**
+   * The tmux session directory, live. A Convex live query does not re-run as time
+   * passes, so rows that went stale since the last update are still delivered:
+   * the view filters them again against a ticking clock.
+   */
+  watchSessions(auth: DeviceAuth, listener: Listener<DirectorySession[]>): Unsubscribe;
+  /** The web preview directory (active previews only), live. Same staleness rule as sessions. */
+  watchPreviews(auth: DeviceAuth, listener: Listener<DirectoryPreview[]>): Unsubscribe;
+  listSessions(auth: DeviceAuth): MeshResult<DirectorySession[]>;
+  listPreviews(auth: DeviceAuth): MeshResult<DirectoryPreview[]>;
   /** The newest runs of the workspace (`actionRuns.listRecent`), live; newest first. */
   watchRecentRuns(
     auth: DeviceAuth,
@@ -738,6 +800,20 @@ export function createWebControlPlane(
         "disconnect response",
       ),
 
+    // -- Data-plane directory -------------------------------------------------------
+    listSessions: (auth) =>
+      call<DirectorySession[]>(
+        () => convex.query(api.sessions.list, authArgs(auth)),
+        parseSessions,
+        "session list",
+      ),
+    listPreviews: (auth) =>
+      call<DirectoryPreview[]>(
+        () => convex.query(api.previews.list, authArgs(auth)),
+        parsePreviews,
+        "preview list",
+      ),
+
     // -- Live subscriptions -------------------------------------------------------
     watchDevices: (auth, listener) =>
       watch(api.devices.list, authArgs(auth), parseDevices, "device list", listener),
@@ -751,6 +827,10 @@ export function createWebControlPlane(
         "inbox page",
         listener,
       ),
+    watchSessions: (auth, listener) =>
+      watch(api.sessions.list, authArgs(auth), parseSessions, "session list", listener),
+    watchPreviews: (auth, listener) =>
+      watch(api.previews.list, authArgs(auth), parsePreviews, "preview list", listener),
     watchActions: (auth, listener) =>
       watch(api.actions.list, authArgs(auth), parseActions, "action list", listener),
     watchRecentRuns: (auth, input, listener) =>

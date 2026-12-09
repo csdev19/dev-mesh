@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "dev-mesh-relay",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-07-11",
+  "compatibility_flags": ["nodejs_compat"],
+  // The relay is zero-knowledge: keep platform request logs (which carry room ids) off.
+  "observability": {
+    "enabled": false,
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "RELAY_ROOM", "class_name": "MeshRelayRoom" }],
+  },
+  "migrations": [
+    // SQLite-backed Durable Objects are the ones the Workers free plan allows.
+    { "tag": "v1", "new_sqlite_classes": ["MeshRelayRoom"] },
+  ],
+}
