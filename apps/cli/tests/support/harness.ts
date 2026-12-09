@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import presenceTest from "@convex-dev/presence/test";
 import rateLimiterTest from "@convex-dev/rate-limiter/test";
 import { convexTest } from "convex-test";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -6,6 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runCli } from "../../src/index";
 import type { CliContext, CliIo } from "../../src/context";
+import type { ClipboardService } from "../../src/platform/clipboard";
+import type { GitContext } from "../../src/platform/git";
 import type { ConvexLike } from "../../src/transport/convexClient";
 import schema from "../../../../packages/convex-api/convex/schema";
 
@@ -15,6 +18,7 @@ const modules = import.meta.glob("../../../../packages/convex-api/convex/**/*.ts
 export function newBackend() {
   const t = convexTest(schema, modules);
   rateLimiterTest.register(t, "rateLimiter");
+  presenceTest.register(t, "presence");
   return t;
 }
 export type Backend = ReturnType<typeof newBackend>;
@@ -40,6 +44,23 @@ export async function waitFor(condition: () => boolean, what: string): Promise<v
   throw new Error(`Timed out waiting for ${what}`);
 }
 
+/** In-memory clipboard: no real clipboard is needed in CI. */
+export class FakeClipboard implements ClipboardService {
+  text: string | null = null;
+  readError: string | null = null;
+  readonly writes: string[] = [];
+  async read() {
+    return this.readError !== null
+      ? ({ data: null, error: this.readError } as const)
+      : ({ data: this.text ?? "", error: null } as const);
+  }
+  async write(text: string) {
+    this.writes.push(text);
+    this.text = text;
+    return { error: null };
+  }
+}
+
 /** One simulated machine: its own `$HOME`, its own captured terminal. */
 export class TestDevice {
   readonly home: string;
@@ -47,6 +68,10 @@ export class TestDevice {
   readonly stderr: string[] = [];
   /** Answers `prompt` questions. Replace per scenario. */
   answer: (question: string) => Promise<string> = async () => "";
+  /** What `dev-mesh clip` sees on stdin; `null` means "not piped". */
+  stdinText: string | null = null;
+  readonly clipboard = new FakeClipboard();
+  git: GitContext = {};
 
   constructor(
     readonly label: string,
@@ -76,6 +101,15 @@ export class TestDevice {
       pollIntervalMs: 0,
       now: () => Date.now(),
       hostProfile: () => ({ name: this.label, platform: "linux", arch: "x86_64" }),
+      platform: {
+        clipboard: this.clipboard,
+        readStdin: async () => this.stdinText,
+        cwd: () => "/work/project",
+        git: async () => this.git,
+        telemetry: () => ({
+          collect: async (activeRuns = 0) => ({ cpuPct: 10, memPct: 20, activeRuns }),
+        }),
+      },
     };
   }
 
@@ -124,4 +158,25 @@ export class TestDevice {
     }
     return null;
   }
+}
+
+/** `pair` on `owner` and `join` on `joiner`; the owner confirms the SAS only when both screens agree. */
+export async function pairDevices(
+  owner: TestDevice,
+  joiner: TestDevice,
+  convexUrl: string,
+  role = "runner",
+): Promise<void> {
+  owner.answer = async () => {
+    await waitFor(() => joiner.shownDigits() !== null, "joiner digits");
+    return owner.shownDigits() === joiner.shownDigits() ? "y" : "n";
+  };
+  const pairing = owner.run("pair", "--role", role);
+  await waitFor(() => owner.shownCode() !== null, "pairing code");
+  const joining = joiner.run("join", owner.shownCode() as string, "--convex", convexUrl);
+  const [ownerCode, joinCode] = await Promise.all([pairing, joining]);
+  if (ownerCode !== 0 || joinCode !== 0) {
+    throw new Error(`pairing failed: ${owner.output}\n${joiner.output}`);
+  }
+  owner.answer = async () => "";
 }

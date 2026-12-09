@@ -5,13 +5,17 @@ import { CRYPTO_PROTOCOL_VERSION } from "@dev-mesh/crypto";
 import { parseArgs } from "./args";
 import { devicesCommand } from "./commands/devices";
 import { EXIT_FAILURE, EXIT_OK, EXIT_USAGE } from "./commands/common";
+import { clipCommand } from "./commands/clip";
 import { initCommand } from "./commands/init";
+import { inboxCommand } from "./commands/inbox";
 import { joinCommand } from "./commands/join";
 import { pairCommand } from "./commands/pair";
 import { revokeCommand } from "./commands/revoke";
 import { rotateKeyCommand } from "./commands/rotateKey";
+import { statusCommand } from "./commands/status";
 import { syncKeyCommand } from "./commands/syncKey";
 import { detectHostProfile, type CliContext, type CliIo } from "./context";
+import { createPlatformServices } from "./platform";
 import { connectConvexHttp } from "./transport/convexClient";
 
 export interface CliCommandSpec {
@@ -20,7 +24,7 @@ export interface CliCommandSpec {
   readonly description: string;
 }
 
-/** Stage 1 commands. `up`, `clip` and `run` arrive with later stages. */
+/** Stage 1 and 2 commands. `up` and `run` arrive with Stage 3. */
 export const CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     name: "init",
@@ -49,6 +53,21 @@ export const CLI_COMMANDS: readonly CliCommandSpec[] = [
     usage: "sync-key",
     description: "Pick up a workspace key rotated by the owner",
   },
+  {
+    name: "clip",
+    usage: "clip [--tag <project>] [--ttl <duration>] [--force]",
+    description: "Send piped text, or the clipboard, to the encrypted Mesh Inbox",
+  },
+  {
+    name: "inbox",
+    usage: "inbox [--limit <n>] | inbox copy|pin|rm <id|index> [--stdout]",
+    description: "List decrypted inbox items; copy one to the clipboard, pin or delete it",
+  },
+  {
+    name: "status",
+    usage: "status",
+    description: "Show which devices are online and their last telemetry",
+  },
 ] as const;
 
 type Command = (
@@ -64,6 +83,9 @@ const HANDLERS: Readonly<Record<string, Command>> = {
   revoke: revokeCommand,
   "rotate-key": rotateKeyCommand,
   "sync-key": syncKeyCommand,
+  clip: clipCommand,
+  inbox: inboxCommand,
+  status: statusCommand,
 };
 
 /** Render usage and command summary text for the Dev Mesh CLI. */
@@ -135,6 +157,7 @@ export function createContext(env: Readonly<Record<string, string | undefined>>)
     pollIntervalMs: 1000,
     now: () => Date.now(),
     hostProfile: detectHostProfile,
+    platform: createPlatformServices(env),
   };
 }
 

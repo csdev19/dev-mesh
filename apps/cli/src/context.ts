@@ -1,6 +1,7 @@
 import { hostname } from "node:os";
 import type { DeviceProfile } from "@dev-mesh/application";
 import type { Platform } from "@dev-mesh/domain/schemas";
+import type { PlatformServices } from "./platform";
 import type { ConvexConnector } from "./transport/convexClient";
 
 export interface CliIo {
@@ -23,6 +24,8 @@ export interface CliContext {
   readonly now: () => number;
   /** Platform facts about this machine; the device name is overridden by `--name`. */
   readonly hostProfile: () => DeviceProfile;
+  /** Clipboard, stdin, git and host probes; tests inject fakes (no real clipboard in CI). */
+  readonly platform: PlatformServices;
 }
 
 const PLATFORMS: Readonly<Record<string, Platform>> = {

@@ -9,8 +9,24 @@ export type ArgsResult =
   | { readonly data: null; readonly error: string };
 
 /** Flags that take a value; everything else is a boolean switch. */
-const VALUE_FLAGS: ReadonlySet<string> = new Set(["convex", "name", "workspace", "role"]);
-const SWITCH_FLAGS: ReadonlySet<string> = new Set(["qr", "no-qr", "force", "rotate", "help", "h"]);
+const VALUE_FLAGS: ReadonlySet<string> = new Set([
+  "convex",
+  "name",
+  "workspace",
+  "role",
+  "tag",
+  "ttl",
+  "limit",
+]);
+const SWITCH_FLAGS: ReadonlySet<string> = new Set([
+  "qr",
+  "no-qr",
+  "force",
+  "rotate",
+  "help",
+  "h",
+  "stdout",
+]);
 
 /**
  * Minimal argv parser: `<command> [positionals] [--flag value | --flag=value | --switch]`.
