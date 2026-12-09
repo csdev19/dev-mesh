@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runCli } from "../../src/index";
-import type { CliContext, CliIo } from "../../src/context";
+import type { CliContext, CliIo, DaemonTuning } from "../../src/context";
 import type { ClipboardService } from "../../src/platform/clipboard";
 import type { GitContext } from "../../src/platform/git";
 import type { ConvexLike } from "../../src/transport/convexClient";
@@ -72,6 +72,12 @@ export class TestDevice {
   stdinText: string | null = null;
   readonly clipboard = new FakeClipboard();
   git: GitContext = {};
+  /** `dev-mesh up` stops when this aborts (instead of on SIGINT). */
+  shutdown: AbortSignal | undefined;
+  /** Short intervals for `dev-mesh up`; real timers are used. */
+  daemonTuning: Partial<DaemonTuning> | undefined;
+  /** What `platform.cwd()` returns. */
+  cwd = "/work/project";
 
   constructor(
     readonly label: string,
@@ -99,12 +105,14 @@ export class TestDevice {
       connect: () => backendClient(this.t),
       sleep: tick,
       pollIntervalMs: 0,
+      ...(this.shutdown !== undefined ? { shutdown: this.shutdown } : {}),
+      ...(this.daemonTuning !== undefined ? { daemonTuning: this.daemonTuning } : {}),
       now: () => Date.now(),
       hostProfile: () => ({ name: this.label, platform: "linux", arch: "x86_64" }),
       platform: {
         clipboard: this.clipboard,
         readStdin: async () => this.stdinText,
-        cwd: () => "/work/project",
+        cwd: () => this.cwd,
         git: async () => this.git,
         telemetry: () => ({
           collect: async (activeRuns = 0) => ({ cpuPct: 10, memPct: 20, activeRuns }),
