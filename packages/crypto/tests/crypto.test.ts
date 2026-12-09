@@ -7,6 +7,7 @@ import {
   canonicalJson,
   decryptPayload,
   decryptPayloadText,
+  deriveExchangePublicKey,
   deriveSasCode,
   deriveWorkspaceHash,
   encryptPayload,
@@ -26,6 +27,7 @@ import {
   signCanonical,
   verifyCanonical,
 } from "../src/index";
+import type { SasInput } from "../src/index";
 
 const flip = (value: string): string => {
   const bytes = base64urlDecode(value);
@@ -118,19 +120,106 @@ describe("hashing", () => {
     expect(hash).not.toBe(await deriveWorkspaceHash(generateWorkspaceKey()));
   });
 
-  it("derives a deterministic 4-digit SAS", async () => {
-    const { publicKey } = await generateExchangeKeypair();
-    const a = await deriveSasCode("ABCD-EFGH", publicKey);
-    expect(a).toMatch(/^\d{4}$/);
-    expect(a).toBe(await deriveSasCode("abcdefgh", publicKey));
-    const other = await generateExchangeKeypair();
-    // Different key almost certainly differs; check across many to avoid 1/10000 flake.
-    const outputs = new Set<string>();
-    for (let i = 0; i < 300; i += 1) {
-      outputs.add(await deriveSasCode("ABCD-EFGH", (await generateExchangeKeypair()).publicKey));
+  describe("SAS", () => {
+    async function identities() {
+      const [ownerSign, joinerSign, joinerExchange] = await Promise.all([
+        generateSigningKeypair(),
+        generateSigningKeypair(),
+        generateExchangeKeypair(),
+      ]);
+      const input: SasInput = {
+        code: "ABCD-EFGH",
+        owner: { name: "owner-box", signPublicKey: ownerSign.publicKey },
+        joiner: {
+          name: "laptop",
+          platform: "linux",
+          arch: "x86_64",
+          capabilities: ["docker"],
+          signPublicKey: joinerSign.publicKey,
+          exchangePublicKey: joinerExchange.publicKey,
+        },
+      };
+      return { input, ownerSign, joinerSign, joinerExchange };
     }
-    expect(outputs.size).toBeGreaterThan(250);
-    expect(other.publicKey).not.toBe(publicKey);
+
+    it("is a deterministic 4-digit value that normalizes the code", async () => {
+      const { input } = await identities();
+      const sas = await deriveSasCode(input);
+      expect(sas).toMatch(/^\d{4}$/);
+      expect(sas).toBe(await deriveSasCode(input));
+      expect(sas).toBe(await deriveSasCode({ ...input, code: "abcdefgh" }));
+    });
+
+    it("spreads over the digit space", async () => {
+      const { input } = await identities();
+      const outputs = new Set<string>();
+      for (let i = 0; i < 300; i += 1) {
+        const key = (await generateExchangeKeypair()).publicKey;
+        outputs.add(
+          await deriveSasCode({ ...input, joiner: { ...input.joiner, exchangePublicKey: key } }),
+        );
+      }
+      expect(outputs.size).toBeGreaterThan(250);
+    });
+
+    it("changes when any joiner or owner field changes", async () => {
+      const { input } = await identities();
+      const base = await deriveSasCode(input);
+      const otherSign = (await generateSigningKeypair()).publicKey;
+      const otherExchange = (await generateExchangeKeypair()).publicKey;
+      const variants: SasInput[] = [
+        { ...input, code: "ABCD-EFGJ" },
+        { ...input, owner: { ...input.owner, name: "other-owner" } },
+        { ...input, owner: { ...input.owner, signPublicKey: otherSign } },
+        { ...input, joiner: { ...input.joiner, name: "phone" } },
+        { ...input, joiner: { ...input.joiner, platform: "macos" } },
+        { ...input, joiner: { ...input.joiner, arch: "arm64" } },
+        { ...input, joiner: { ...input.joiner, arch: undefined } },
+        { ...input, joiner: { ...input.joiner, capabilities: ["docker", "gpu"] } },
+        { ...input, joiner: { ...input.joiner, capabilities: [] } },
+        { ...input, joiner: { ...input.joiner, tailscaleHost: "box.ts.net" } },
+        { ...input, joiner: { ...input.joiner, signPublicKey: otherSign } },
+        { ...input, joiner: { ...input.joiner, exchangePublicKey: otherExchange } },
+      ];
+      // Each variant differs by one field; a 1/10000 digit collision is possible,
+      // so require that essentially all of them move the digits.
+      let changed = 0;
+      for (const variant of variants) {
+        if ((await deriveSasCode(variant)) !== base) changed += 1;
+      }
+      expect(changed).toBeGreaterThanOrEqual(variants.length - 1);
+    });
+
+    it("is domain separated from a bare hash of the same fields", async () => {
+      const { input } = await identities();
+      const plain = await sha256Hex(`${input.code}${input.joiner.exchangePublicKey}`);
+      expect(await deriveSasCode(input)).not.toBe(
+        String(Number.parseInt(plain.slice(0, 8), 16) % 10000).padStart(4, "0"),
+      );
+    });
+
+    it("rejects undecodable, non-canonical or wrong-length keys and bad codes", async () => {
+      const { input } = await identities();
+      const bad = [
+        "not base64!",
+        "",
+        "AAAA",
+        `${input.joiner.signPublicKey}A`,
+        `${input.joiner.signPublicKey.slice(0, -1)}B`,
+      ];
+      for (const key of bad) {
+        await expect(
+          deriveSasCode({ ...input, joiner: { ...input.joiner, signPublicKey: key } }),
+        ).rejects.toThrow(RangeError);
+        await expect(
+          deriveSasCode({ ...input, joiner: { ...input.joiner, exchangePublicKey: key } }),
+        ).rejects.toThrow(RangeError);
+        await expect(
+          deriveSasCode({ ...input, owner: { ...input.owner, signPublicKey: key } }),
+        ).rejects.toThrow(RangeError);
+      }
+      await expect(deriveSasCode({ ...input, code: "short" })).rejects.toThrow(RangeError);
+    });
   });
 });
 
@@ -227,6 +316,12 @@ describe("Ed25519 signing", () => {
 
 describe("X25519 sealed box", () => {
   const context = canonicalJson({ pairingSessionId: "p1", codeHash: "h" });
+
+  it("derives the public key from the stored private key", async () => {
+    const pair = await generateExchangeKeypair();
+    expect(await deriveExchangePublicKey(pair.privateKey)).toBe(pair.publicKey);
+    await expect(deriveExchangePublicKey("garbage")).rejects.toThrow();
+  });
 
   it("roundtrips a workspace key", async () => {
     const recipient = await generateExchangeKeypair();

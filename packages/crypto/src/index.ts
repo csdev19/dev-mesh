@@ -12,6 +12,7 @@ export {
   normalizePairingCode,
   tryBase64urlDecode,
 } from "./encoding";
+export type { SasInput, SasJoinerIdentity, SasOwnerIdentity } from "./hash";
 export {
   deriveSasCode,
   deriveWorkspaceHash,
@@ -31,6 +32,7 @@ export type { EncryptedBlob, RecordAadInput } from "./symmetric";
 export { generateSigningKeypair, signCanonical, verifyCanonical } from "./signing";
 export type { KeypairStrings } from "./signing";
 export {
+  deriveExchangePublicKey,
   generateExchangeKeypair,
   openPayload,
   openWorkspaceKey,

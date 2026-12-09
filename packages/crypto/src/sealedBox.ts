@@ -35,6 +35,23 @@ export async function generateExchangeKeypair(): Promise<KeypairStrings> {
   };
 }
 
+/**
+ * Derives the base64url raw X25519 public key from a stored PKCS#8 private
+ * key (credentials keep only the private half). Throws on a malformed key.
+ */
+export async function deriveExchangePublicKey(privateKey: string): Promise<string> {
+  const key = await globalThis.crypto.subtle.importKey(
+    "pkcs8",
+    base64urlDecode(privateKey),
+    "X25519",
+    true,
+    ["deriveBits"],
+  );
+  const jwk = await globalThis.crypto.subtle.exportKey("jwk", key);
+  if (typeof jwk.x !== "string") throw new RangeError("Private key has no public part");
+  return jwk.x;
+}
+
 async function deriveBoxKey(
   privateKey: CryptoKey,
   peerPublicKey: CryptoKey,

@@ -1,10 +1,10 @@
 import {
   base64urlEncode,
-  concatBytes,
+  canonicalJson,
   normalizePairingCode,
   randomBytes,
-  tryBase64urlDecode,
   toBytes,
+  tryBase64urlDecode,
   utf8Encode,
 } from "./encoding";
 
@@ -55,18 +55,77 @@ export async function deriveWorkspaceHash(workspaceKey: string): Promise<string>
   return sha256Hex(`dev-mesh/workspace-hash/v1:${workspaceKey}`);
 }
 
+/** What the joining device says about itself; every field is covered by the SAS. */
+export interface SasJoinerIdentity {
+  readonly name: string;
+  readonly platform: string;
+  readonly arch?: string | undefined;
+  readonly capabilities: readonly string[];
+  readonly tailscaleHost?: string | undefined;
+  /** base64url raw Ed25519 public key. */
+  readonly signPublicKey: string;
+  /** base64url raw X25519 public key. */
+  readonly exchangePublicKey: string;
+}
+
+/** The owner device that opened the pairing session; covered by the SAS on both sides. */
+export interface SasOwnerIdentity {
+  readonly name: string;
+  /** base64url raw Ed25519 public key. */
+  readonly signPublicKey: string;
+}
+
+export interface SasInput {
+  /** The pairing code; normalized before use. */
+  readonly code: string;
+  readonly owner: SasOwnerIdentity;
+  readonly joiner: SasJoinerIdentity;
+}
+
+const SAS_DOMAIN = "dev-mesh/sas/v1\n";
+const RAW_PUBLIC_KEY_BYTES = 32;
+
+function requirePublicKey(label: string, value: string): void {
+  const bytes = tryBase64urlDecode(value);
+  if (bytes === null || bytes.length !== RAW_PUBLIC_KEY_BYTES || base64urlEncode(bytes) !== value) {
+    throw new RangeError(`${label} is not a canonical base64url 32-byte public key`);
+  }
+}
+
 /**
- * 4-digit Short Authentication String: first 32 bits of
- * `SHA-256(normalizedCode || exchangePublicKey)` modulo 10000. Both devices
- * compute it independently; the owner compares them before approving.
+ * 4-digit Short Authentication String over the whole pairing transcript:
+ * the first 32 bits of `SHA-256("dev-mesh/sas/v1\n" || canonicalJson({code,
+ * owner, joiner}))` modulo 10000. The joiner identity (name, platform, arch,
+ * capabilities, tailscaleHost and both public keys) and the owner identity
+ * (name and signing key) are all bound, so changing any field in the control
+ * plane changes the digits the humans compare.
  *
- * `exchangePublicKey` is the base64url public key. The code is normalized when
- * valid, otherwise used as given (never throws).
+ * Throws `RangeError` for an unusable code or any key that is not a canonical
+ * base64url 32-byte value; callers map that to a rejected request.
  */
-export async function deriveSasCode(code: string, exchangePublicKey: string): Promise<string> {
-  const normalized = normalizePairingCode(code) ?? code;
-  const keyBytes = tryBase64urlDecode(exchangePublicKey) ?? utf8Encode(exchangePublicKey);
-  const hash = await digest(concatBytes(utf8Encode(normalized), keyBytes));
+export async function deriveSasCode(input: SasInput): Promise<string> {
+  const code = normalizePairingCode(input.code);
+  if (code === null) throw new RangeError("Invalid pairing code");
+  requirePublicKey("owner.signPublicKey", input.owner.signPublicKey);
+  requirePublicKey("joiner.signPublicKey", input.joiner.signPublicKey);
+  requirePublicKey("joiner.exchangePublicKey", input.joiner.exchangePublicKey);
+
+  const { owner, joiner } = input;
+  const transcript = {
+    v: 1,
+    code,
+    owner: { name: owner.name, signPublicKey: owner.signPublicKey },
+    joiner: {
+      name: joiner.name,
+      platform: joiner.platform,
+      arch: joiner.arch,
+      capabilities: [...joiner.capabilities],
+      tailscaleHost: joiner.tailscaleHost,
+      signPublicKey: joiner.signPublicKey,
+      exchangePublicKey: joiner.exchangePublicKey,
+    },
+  };
+  const hash = await digest(utf8Encode(SAS_DOMAIN + canonicalJson(transcript)));
   const view = new DataView(hash.buffer, hash.byteOffset, hash.byteLength);
   return String(view.getUint32(0) % 10000).padStart(4, "0");
 }
