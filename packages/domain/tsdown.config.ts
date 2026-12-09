@@ -3,6 +3,7 @@ import { defineConfig } from "tsdown";
 export default defineConfig({
   // Entry points for each domain layer
   entry: {
+    classifiers: "src/classifiers/index.ts",
     constants: "src/constants/index.ts",
     errors: "src/errors/index.ts",
     types: "src/types/index.ts",

@@ -16,6 +16,7 @@
   ],
   "type": "module",
   "exports": {
+    "./classifiers": "./src/classifiers/index.ts",
     "./constants": "./src/constants/index.ts",
     "./errors": "./src/errors/index.ts",
     "./repositories": "./src/repositories/index.ts",
@@ -26,6 +27,7 @@
   },
   "publishConfig": {
     "exports": {
+      "./classifiers": "./dist/classifiers.mjs",
       "./constants": "./dist/constants.mjs",
       "./errors": "./dist/errors.mjs",
       "./repositories": "./dist/repositories.mjs",

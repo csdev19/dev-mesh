@@ -18,4 +18,10 @@ export type {
   PairingSessionView,
   IPairingPort,
   ICredentialStore,
+  SendInboxItemInput,
+  SentInboxItem,
+  ListInboxItemsInput,
+  InboxPage,
+  IInboxPort,
+  ITelemetryPort,
 } from "./meshControlPort";
