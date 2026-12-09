@@ -17,6 +17,8 @@ const credentials: WebCredentials = {
   workspaceKey: generateWorkspaceKey(),
   keyVersion: 1,
   convexUrl: "https://example-123.convex.cloud",
+  role: "guest",
+  deviceName: "Web (PWA)",
 };
 
 /** A control plane that accepts any send and keeps what it received. */

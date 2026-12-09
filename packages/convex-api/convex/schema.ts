@@ -51,23 +51,68 @@ export const telemetrySnapshotValidator = v.object({
   updatedAt: v.number(),
 });
 
+export const actionApprovalStatusValidator = v.union(
+  v.literal("approved"),
+  v.literal("pending_approval"),
+  v.literal("rejected"),
+);
+
+export const actionRunStatusValidator = v.union(
+  v.literal("queued"),
+  v.literal("running"),
+  v.literal("succeeded"),
+  v.literal("failed"),
+  v.literal("rejected"),
+  v.literal("timed_out"),
+);
+
+export const actionRunFinalStatusValidator = v.union(
+  v.literal("succeeded"),
+  v.literal("failed"),
+  v.literal("rejected"),
+  v.literal("timed_out"),
+);
+
+/** One regex-validated action parameter (mirrors the domain `ActionParam`). */
+export const actionParamValidator = v.object({
+  name: v.string(),
+  pattern: v.string(),
+  required: v.boolean(),
+  defaultValue: v.optional(v.string()),
+  maxLength: v.optional(v.number()),
+  allowLeadingDash: v.optional(v.boolean()),
+});
+
+export const actionPresetValidator = v.object({
+  name: v.string(),
+  params: v.record(v.string(), v.string()),
+});
+
+/** The host-approvable part of an action: exactly what `versionHash` covers. */
+export const actionSpecFields = {
+  executable: v.string(),
+  argsTemplate: v.array(v.string()),
+  paramsSchema: v.array(actionParamValidator),
+  cwd: v.string(),
+  timeoutMs: v.number(),
+};
+
+/** An action as a host declares it (everything but who approved it). */
+export const actionDefinitionValidator = v.object({
+  ...actionSpecFields,
+  slug: v.string(),
+  label: v.string(),
+  description: v.optional(v.string()),
+  projectTag: v.optional(v.string()),
+  presets: v.optional(v.array(actionPresetValidator)),
+});
+
 export const pendingDeviceValidator = v.object({
   ...deviceInfoFields,
   exchangePublicKey: v.string(),
 });
 
 export default defineSchema({
-  // Template tables used by apps/fullstack-fn-and-convex.
-  categories: defineTable({
-    name: v.string(),
-    type: v.union(v.literal("general"), v.literal("user-personal")),
-  }).index("by_type", ["type"]),
-  todos: defineTable({
-    title: v.string(),
-    completed: v.boolean(),
-    subject: v.string(),
-  }).index("by_subject", ["subject"]),
-
   // Dev Mesh control plane (docs/architecture/03-data-model.md).
   workspaces: defineTable({
     workspaceHash: v.string(),
@@ -143,4 +188,66 @@ export default defineSchema({
     // A wrong code cannot be tied to a workspace, so the lockout counts it
     // against every open session.
     .index("by_status", ["status"]),
+
+  /**
+   * Synchronized action catalog (ADR 0009). Nothing here is secret: definitions
+   * and presets are plaintext metadata by design, because the owner UI edits
+   * them and the host approves them by hash. Only the host's local copy is
+   * authoritative for execution.
+   */
+  actions: defineTable({
+    workspaceId: v.id("workspaces"),
+    targetDeviceId: v.id("devices"),
+    ...actionSpecFields,
+    slug: v.string(),
+    label: v.string(),
+    description: v.optional(v.string()),
+    projectTag: v.optional(v.string()),
+    /** Not covered by `versionHash`: changing a preset never needs approval. */
+    presets: v.array(actionPresetValidator),
+    approvalStatus: actionApprovalStatusValidator,
+    versionHash: v.string(),
+    proposedByDeviceId: v.id("devices"),
+    proposerSignature: v.optional(v.string()),
+    proposedAt: v.optional(v.number()),
+    updatedAt: v.number(),
+  })
+    .index("by_workspace_target", ["workspaceId", "targetDeviceId"])
+    .index("by_workspace_slug", ["workspaceId", "targetDeviceId", "slug"]),
+
+  /**
+   * Signed run requests plus the lifecycle the target runner reports. `params`
+   * are plaintext metadata (they are part of the signed payload and the runner
+   * needs them verbatim); only `outputCiphertext` is end-to-end encrypted.
+   */
+  actionRuns: defineTable({
+    /** Client-generated before signing; unique per workspace. */
+    runId: v.string(),
+    workspaceId: v.id("workspaces"),
+    actionId: v.id("actions"),
+    actionVersionHash: v.string(),
+    targetDeviceId: v.id("devices"),
+    issuerDeviceId: v.id("devices"),
+    params: v.record(v.string(), v.string()),
+    cwd: v.string(),
+    issuedAt: v.number(),
+    nonce: v.string(),
+    expiresAt: v.number(),
+    /** Ed25519 over the `action-run/v1` body; the runner re-verifies it. */
+    signature: v.string(),
+    status: actionRunStatusValidator,
+    exitCode: v.optional(v.number()),
+    rejectionReason: v.optional(v.string()),
+    /** base64url AES-256-GCM tail of stdout+stderr, at most 24 KB of base64. */
+    outputCiphertext: v.optional(v.string()),
+    outputNonce: v.optional(v.string()),
+    outputKeyVersion: v.optional(v.number()),
+    startedAt: v.optional(v.number()),
+    finishedAt: v.optional(v.number()),
+  })
+    .index("by_target_status", ["targetDeviceId", "status"])
+    .index("by_workspace_issuedAt", ["workspaceId", "issuedAt"])
+    .index("by_target_issuedAt", ["targetDeviceId", "issuedAt"])
+    .index("by_workspace_runId", ["workspaceId", "runId"])
+    .index("by_workspace_nonce", ["workspaceId", "nonce"]),
 });

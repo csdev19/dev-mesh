@@ -7,45 +7,15 @@ import { ENV as _ENV } from 'varlock/env';
 
 export type CoercedEnvSchema = {
   /**
-   * **DATABASE_URL** 🔐 _sensitive_  
-   * Postgres connection string used by the server functions.  
-   */
-  DATABASE_URL: string;
-  
-  /**
-   * **BETTER_AUTH_SECRET** 🔐 _sensitive_  
-   * Signing secret for Better Auth sessions. Generate one with: openssl rand -base64 32  
-   */
-  BETTER_AUTH_SECRET: string;
-  
-  /**
-   * **BETTER_AUTH_URL**  
-   * Public base URL of this app, used by Better Auth as the token issuer.  
-   */
-  BETTER_AUTH_URL: string;
-  
-  /**
    * **VITE_CONVEX_URL**  
-   * URL of the Convex deployment the browser connects to.  
+   * URL of the default Convex deployment the browser connects to. A device paired with a  
+   * bring-your-own deployment stores its own URL with its credentials and ignores this one.  
    */
   VITE_CONVEX_URL: string;
   
-  /**
-   * **JWT_PRIVATE_JWK** 🔐 _sensitive_  
-   * Private key (a JWK as JSON) that signs the JWTs handed to Convex. Generate the key pair  
-   * with: bun run generate:convex-jwt-keys  
-   */
-  JWT_PRIVATE_JWK: string;
-  
-  /**
-   * **JWT_KID** 🔐 _sensitive_  
-   * Key id (kid) published with the matching public key.  
-   */
-  JWT_KID: string;
-  
 };
 
-type _CoercedEnvSchema_a1674687 = CoercedEnvSchema;
+type _CoercedEnvSchema_cb14f11e = CoercedEnvSchema;
 
 export type EnvSchemaAsStrings = {
   [Property in keyof CoercedEnvSchema]:
@@ -53,9 +23,9 @@ export type EnvSchemaAsStrings = {
       : (NonNullable<CoercedEnvSchema[Property]> extends boolean ? ('true' | 'false') : string)
 };
 
-type _EnvSchemaAsStrings_a1674687 = EnvSchemaAsStrings;
+type _EnvSchemaAsStrings_cb14f11e = EnvSchemaAsStrings;
 
-export type PublicCoercedEnvSchema = Readonly<Pick<CoercedEnvSchema, 'BETTER_AUTH_URL' | 'VITE_CONVEX_URL'>>;
+export type PublicCoercedEnvSchema = Readonly<Pick<CoercedEnvSchema, 'VITE_CONVEX_URL'>>;
 
 // re-export of the runtime ENV proxy, typed to this package's schema
 export const ENV = _ENV as unknown as Readonly<CoercedEnvSchema>;

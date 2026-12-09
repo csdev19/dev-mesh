@@ -3,16 +3,23 @@
 /* Atomic CSS for the StyleX styles of this app and of web-ui, written by the PostCSS plugin. */
 @stylex;
 
-/* Minimal reset. Colors come from the theme variables in @dev-mesh/tokens. */
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
-}
+/* Minimal reset, layered so it never outranks component styles. Colors come from the theme
+   variables in @dev-mesh/tokens. */
+@layer reset {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
 
-body {
-  margin: 0;
-  font-family: "Inter Variable", sans-serif;
-  background: var(--background);
-  color: var(--foreground);
+  html,
+  body {
+    background: var(--background);
+    color: var(--foreground);
+  }
+
+  body {
+    margin: 0;
+    font-family: "Inter Variable", sans-serif;
+  }
 }

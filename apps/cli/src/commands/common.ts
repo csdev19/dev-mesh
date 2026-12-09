@@ -77,3 +77,5 @@ export function deviceProfile(ctx: CliContext, args: ParsedArgs) {
 }
 
 export { hasFlag, stringFlag };
+
+export { sanitizeForTerminal, sanitizeInline } from "../sanitize";

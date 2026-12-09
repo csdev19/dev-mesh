@@ -1,6 +1,10 @@
 import { v } from "convex/values";
 import type { Doc } from "../_generated/dataModel";
 import {
+  actionApprovalStatusValidator,
+  actionParamValidator,
+  actionPresetValidator,
+  actionRunStatusValidator,
   inboxKindValidator,
   platformValidator,
   roleValidator,
@@ -97,5 +101,127 @@ export function toPublicInboxItem(item: Doc<"inboxItems">) {
     ...(item.projectTag !== undefined ? { projectTag: item.projectTag } : {}),
     createdAt: item.createdAt,
     ...(item.expiresAt !== undefined ? { expiresAt: item.expiresAt } : {}),
+  };
+}
+
+/** An action catalog row as clients see it. Nothing in it is secret. */
+export const publicActionValidator = v.object({
+  id: v.string(),
+  workspaceId: v.string(),
+  targetDeviceId: v.string(),
+  slug: v.string(),
+  label: v.string(),
+  description: v.optional(v.string()),
+  projectTag: v.optional(v.string()),
+  executable: v.string(),
+  argsTemplate: v.array(v.string()),
+  paramsSchema: v.array(actionParamValidator),
+  cwd: v.string(),
+  timeoutMs: v.number(),
+  presets: v.array(actionPresetValidator),
+  approvalStatus: actionApprovalStatusValidator,
+  versionHash: v.string(),
+  proposedByDeviceId: v.string(),
+  proposerSignature: v.optional(v.string()),
+  proposedAt: v.optional(v.number()),
+  updatedAt: v.number(),
+});
+
+export function toPublicAction(action: Doc<"actions">) {
+  return {
+    id: action._id as string,
+    workspaceId: action.workspaceId as string,
+    targetDeviceId: action.targetDeviceId as string,
+    slug: action.slug,
+    label: action.label,
+    ...(action.description !== undefined ? { description: action.description } : {}),
+    ...(action.projectTag !== undefined ? { projectTag: action.projectTag } : {}),
+    executable: action.executable,
+    argsTemplate: action.argsTemplate,
+    paramsSchema: action.paramsSchema,
+    cwd: action.cwd,
+    timeoutMs: action.timeoutMs,
+    presets: action.presets,
+    approvalStatus: action.approvalStatus,
+    versionHash: action.versionHash,
+    proposedByDeviceId: action.proposedByDeviceId as string,
+    ...(action.proposerSignature !== undefined
+      ? { proposerSignature: action.proposerSignature }
+      : {}),
+    ...(action.proposedAt !== undefined ? { proposedAt: action.proposedAt } : {}),
+    updatedAt: action.updatedAt,
+  };
+}
+
+/**
+ * A run as clients see it: the signed request verbatim plus the lifecycle.
+ * `params` are plaintext metadata by design; only the output is ciphertext.
+ */
+export const publicActionRunValidator = v.object({
+  id: v.string(),
+  runId: v.string(),
+  workspaceId: v.string(),
+  actionId: v.string(),
+  actionVersionHash: v.string(),
+  targetDeviceId: v.string(),
+  issuerDeviceId: v.string(),
+  params: v.record(v.string(), v.string()),
+  cwd: v.string(),
+  issuedAt: v.number(),
+  nonce: v.string(),
+  expiresAt: v.number(),
+  signature: v.string(),
+  status: actionRunStatusValidator,
+  exitCode: v.optional(v.number()),
+  rejectionReason: v.optional(v.string()),
+  outputCiphertext: v.optional(v.string()),
+  outputNonce: v.optional(v.string()),
+  outputKeyVersion: v.optional(v.number()),
+  startedAt: v.optional(v.number()),
+  finishedAt: v.optional(v.number()),
+});
+
+/**
+ * Who may receive a run's encrypted output tail: owner devices and the run's
+ * own target device. A guest, or a runner that is not the target, still gets
+ * the row (status, params, exit code) but never `outputCiphertext`,
+ * `outputNonce` or `outputKeyVersion`. This server-side filter is the only
+ * per-role secrecy of the output: guests hold the workspaceKey (they read the
+ * inbox with it), so the ciphertext itself would not stop them.
+ */
+export function canReadRunOutput(
+  viewer: { readonly _id: unknown; readonly role: string },
+  run: { readonly targetDeviceId: unknown },
+): boolean {
+  return viewer.role === "owner" || viewer._id === run.targetDeviceId;
+}
+
+export function toPublicActionRun(run: Doc<"actionRuns">, includeOutput: boolean) {
+  return {
+    id: run._id as string,
+    runId: run.runId,
+    workspaceId: run.workspaceId as string,
+    actionId: run.actionId as string,
+    actionVersionHash: run.actionVersionHash,
+    targetDeviceId: run.targetDeviceId as string,
+    issuerDeviceId: run.issuerDeviceId as string,
+    params: run.params,
+    cwd: run.cwd,
+    issuedAt: run.issuedAt,
+    nonce: run.nonce,
+    expiresAt: run.expiresAt,
+    signature: run.signature,
+    status: run.status,
+    ...(run.exitCode !== undefined ? { exitCode: run.exitCode } : {}),
+    ...(run.rejectionReason !== undefined ? { rejectionReason: run.rejectionReason } : {}),
+    ...(includeOutput && run.outputCiphertext !== undefined
+      ? { outputCiphertext: run.outputCiphertext }
+      : {}),
+    ...(includeOutput && run.outputNonce !== undefined ? { outputNonce: run.outputNonce } : {}),
+    ...(includeOutput && run.outputKeyVersion !== undefined
+      ? { outputKeyVersion: run.outputKeyVersion }
+      : {}),
+    ...(run.startedAt !== undefined ? { startedAt: run.startedAt } : {}),
+    ...(run.finishedAt !== undefined ? { finishedAt: run.finishedAt } : {}),
   };
 }

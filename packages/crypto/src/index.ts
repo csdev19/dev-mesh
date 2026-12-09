@@ -20,6 +20,7 @@ export {
   hashPairingCode,
   hashToken,
   sha256Hex,
+  signKeyFingerprint,
 } from "./hash";
 export {
   buildRecordAad,

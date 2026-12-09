@@ -1,32 +1,50 @@
 import { makeFunctionReference } from "convex/server";
 import { createMeshError, isMeshErrorCode, type MeshError } from "@dev-mesh/domain/errors";
 import type {
+  ActionRunPage,
   ApprovePairingInput,
+  ClaimRunInput,
+  CompleteRunInput,
   CreateWorkspaceInput,
   CreateWorkspaceOutput,
   DeviceAuth,
+  IActionPort,
   IInboxPort,
   IPairingPort,
   ITelemetryPort,
+  IRunStreamPort,
   IWorkspaceStore,
   InboxPage,
+  ListActionsInput,
   ListInboxItemsInput,
+  ListRunsInput,
   MeshResult,
   OpenPairingInput,
   OpenedPairing,
   PairingSessionView,
+  ProposeRemoteEditInput,
+  RunStreamHandlers,
   SealedKeyForDevice,
   SendInboxItemInput,
   SentInboxItem,
+  SetActionApprovalInput,
   SubmitPairingRequestInput,
   SubmittedPairingRequest,
+  TriggerRunInput,
+  TriggeredRun,
+  Unsubscribe,
+  UpsertActionFromHostInput,
   WorkspaceRecord,
 } from "@dev-mesh/domain/repositories";
 import {
+  ActionRecordSchema,
+  ActionRunSchema,
   DeviceSchema,
   InboxItemRecordSchema,
   PairingStatusSchema,
   PendingDeviceSchema,
+  type ActionRecord,
+  type ActionRun,
   type Device,
   type InboxItemRecord,
   type PairingStatus,
@@ -49,6 +67,11 @@ const SentItemSchema = z.object({ id: z.string().min(1), expiresAt: z.number().o
 const InboxPageSchema = z.object({
   items: z.array(z.unknown()),
   nextCursor: z.string().optional(),
+});
+const TriggeredRunSchema = z.object({
+  id: z.string().min(1),
+  runId: z.string().min(1),
+  status: z.literal("queued"),
 });
 const SessionTokenSchema = z.object({ sessionToken: z.string().min(1) });
 const PresenceEntrySchema = z.object({
@@ -102,6 +125,20 @@ const api = {
     heartbeat: mutation("presence:heartbeat"),
     list: query("presence:list"),
     disconnect: mutation("presence:disconnect"),
+  },
+  actions: {
+    upsertFromHost: mutation("actions:upsertFromHost"),
+    proposeRemoteEdit: mutation("actions:proposeRemoteEdit"),
+    setApprovalStatus: mutation("actions:setApprovalStatus"),
+    list: query("actions:list"),
+    remove: mutation("actions:remove"),
+  },
+  actionRuns: {
+    trigger: mutation("actionRuns:trigger"),
+    claim: mutation("actionRuns:claim"),
+    complete: mutation("actionRuns:complete"),
+    listQueuedForTarget: query("actionRuns:listQueuedForTarget"),
+    listRecent: query("actionRuns:listRecent"),
   },
   pairingSessions: {
     open: mutation("pairingSessions:open"),
@@ -171,12 +208,35 @@ function parseDevice(raw: unknown): Device | null {
   return parsed.success ? parsed.data : null;
 }
 
+/** Convex rejects `undefined` anywhere in arguments, nested objects included. */
+function stripUndefined<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function parseAction(raw: unknown): ActionRecord | null {
+  const parsed = ActionRecordSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+
+function parseRun(raw: unknown): ActionRun | null {
+  const parsed = ActionRunSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+
+/** Handlers of the raw queue subscription: rows are NOT trusted or parsed. */
+export interface RawRunRowHandlers {
+  readonly onRows: (rows: readonly unknown[]) => void;
+  readonly onError: (error: MeshError) => void;
+}
+
 export interface ConvexControlPlaneOptions {
   /**
    * The calling device. Needed only for key rotation: `convex-api` seals to
    * "every OTHER active device", while the use case also seals to the caller.
    */
   readonly selfDeviceId?: string | undefined;
+  /** Polling period of {@link ConvexControlPlane.subscribeQueuedRunRows} on a client without `onUpdate`. */
+  readonly pollIntervalMs?: number | undefined;
 }
 
 /**
@@ -184,7 +244,7 @@ export interface ConvexControlPlaneOptions {
  * Contains no business rules: it translates arguments and envelopes only.
  */
 export class ConvexControlPlane
-  implements IWorkspaceStore, IPairingPort, IInboxPort, ITelemetryPort
+  implements IWorkspaceStore, IPairingPort, IInboxPort, ITelemetryPort, IActionPort, IRunStreamPort
 {
   constructor(
     private readonly convex: ConvexLike,
@@ -440,6 +500,199 @@ export class ConvexControlPlane
       }),
       () => undefined,
     );
+  }
+
+  // -- IActionPort -----------------------------------------------------------
+
+  upsertFromHost(auth: DeviceAuth, input: UpsertActionFromHostInput): MeshResult<ActionRecord> {
+    return call<unknown, ActionRecord>(
+      this.convex.mutation(api.actions.upsertFromHost, {
+        ...authArgs(auth),
+        definition: stripUndefined(input.definition),
+        versionHash: input.versionHash,
+      }),
+      parseAction,
+      "action",
+    );
+  }
+
+  proposeRemoteEdit(auth: DeviceAuth, input: ProposeRemoteEditInput): MeshResult<ActionRecord> {
+    return call<unknown, ActionRecord>(
+      this.convex.mutation(
+        api.actions.proposeRemoteEdit,
+        defined({
+          ...authArgs(auth),
+          actionId: input.actionId,
+          targetDeviceId: input.targetDeviceId,
+          definition: stripUndefined(input.definition),
+          versionHash: input.versionHash,
+          proposerSignature: input.proposerSignature,
+          proposedAt: input.proposedAt,
+        }),
+      ),
+      parseAction,
+      "action",
+    );
+  }
+
+  setApprovalStatus(auth: DeviceAuth, input: SetActionApprovalInput): MeshResult<ActionRecord> {
+    return call<unknown, ActionRecord>(
+      this.convex.mutation(api.actions.setApprovalStatus, { ...authArgs(auth), ...input }),
+      parseAction,
+      "action",
+    );
+  }
+
+  /** Rows that do not parse (a tampered or corrupt entry) are left out: they can be neither approved nor run. */
+  listActions(auth: DeviceAuth, input: ListActionsInput = {}): MeshResult<ActionRecord[]> {
+    return call<unknown[], ActionRecord[]>(
+      this.convex.query(api.actions.list, defined({ ...authArgs(auth), ...input })),
+      (rows) => rows.map(parseAction).filter((row): row is ActionRecord => row !== null),
+      "action list",
+    );
+  }
+
+  removeAction(auth: DeviceAuth, actionId: string): MeshResult<void> {
+    return call<null, void>(
+      this.convex.mutation(api.actions.remove, { ...authArgs(auth), actionId }),
+      () => undefined,
+    );
+  }
+
+  triggerRun(auth: DeviceAuth, input: TriggerRunInput): MeshResult<TriggeredRun> {
+    return call<unknown, TriggeredRun>(
+      this.convex.mutation(api.actionRuns.trigger, { tokenHash: auth.tokenHash, ...input }),
+      (data) => {
+        const parsed = TriggeredRunSchema.safeParse(data);
+        return parsed.success ? parsed.data : null;
+      },
+      "queued run",
+    );
+  }
+
+  claimRun(auth: DeviceAuth, input: ClaimRunInput): MeshResult<ActionRun> {
+    return call<unknown, ActionRun>(
+      this.convex.mutation(api.actionRuns.claim, { ...authArgs(auth), runId: input.runId }),
+      parseRun,
+      "run",
+    );
+  }
+
+  completeRun(auth: DeviceAuth, input: CompleteRunInput): MeshResult<ActionRun> {
+    return call<unknown, ActionRun>(
+      this.convex.mutation(api.actionRuns.complete, defined({ ...authArgs(auth), ...input })),
+      parseRun,
+      "run",
+    );
+  }
+
+  listRuns(auth: DeviceAuth, input: ListRunsInput = {}): MeshResult<ActionRunPage> {
+    return call<{ runs: unknown[]; nextCursor?: string }, ActionRunPage>(
+      this.convex.query(api.actionRuns.listRecent, defined({ ...authArgs(auth), ...input })),
+      (page) => ({
+        runs: page.runs.map(parseRun).filter((run): run is ActionRun => run !== null),
+        nextCursor: page.nextCursor,
+      }),
+      "run page",
+    );
+  }
+
+  // -- IRunStreamPort --------------------------------------------------------
+
+  /**
+   * The runner's queue, row by row and unparsed: a row that fails validation must
+   * still reach the runner so it can be rejected instead of blocking the queue.
+   * Uses the live WebSocket subscription when the client has one, else polls.
+   */
+  subscribeQueuedRunRows(
+    auth: DeviceAuth,
+    input: { readonly targetDeviceId: string },
+    handlers: RawRunRowHandlers,
+  ): Unsubscribe {
+    const args = { ...authArgs(auth), targetDeviceId: input.targetDeviceId };
+    const deliver = (value: unknown) => {
+      const envelope = value as {
+        data: unknown[] | null;
+        error: ApiErrorLike | null;
+      } | null;
+      if (envelope === null || typeof envelope !== "object" || !("error" in envelope)) {
+        return handlers.onError(malformed("run queue"));
+      }
+      if (envelope.error !== null) return handlers.onError(toMeshError(envelope.error));
+      if (!Array.isArray(envelope.data)) return handlers.onError(malformed("run queue"));
+      handlers.onRows(envelope.data);
+    };
+    const onFailure = (error: unknown) =>
+      handlers.onError(
+        toMeshError({
+          code: "INVALID_ARGUMENT",
+          message: error instanceof Error ? error.message : "The run queue is unreachable.",
+        }),
+      );
+
+    if (this.convex.onUpdate !== undefined) {
+      return this.convex.onUpdate(api.actionRuns.listQueuedForTarget, args, deliver, onFailure);
+    }
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const intervalMs = this.options.pollIntervalMs ?? 2_000;
+    const poll = async (): Promise<void> => {
+      if (stopped) return;
+      try {
+        deliver(await this.convex.query(api.actionRuns.listQueuedForTarget, args));
+      } catch (error) {
+        onFailure(error);
+      }
+      if (!stopped) timer = setTimeout(() => void poll(), intervalMs);
+    };
+    void poll();
+    return () => {
+      stopped = true;
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }
+
+  subscribeQueuedRuns(
+    auth: DeviceAuth,
+    input: { readonly targetDeviceId: string },
+    handlers: RunStreamHandlers,
+  ): Unsubscribe {
+    return this.subscribeQueuedRunRows(auth, input, {
+      onRows: (rows) =>
+        handlers.onRuns(rows.map(parseRun).filter((run): run is ActionRun => run !== null)),
+      onError: (error) => handlers.onError?.(error),
+    });
+  }
+
+  subscribeRecentRuns(
+    auth: DeviceAuth,
+    input: { readonly targetDeviceId?: string | undefined; readonly limit?: number | undefined },
+    handlers: RunStreamHandlers,
+  ): Unsubscribe {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const intervalMs = this.options.pollIntervalMs ?? 2_000;
+    const poll = async (): Promise<void> => {
+      if (stopped) return;
+      try {
+        const page = await this.listRuns(auth, input);
+        if (page.error) handlers.onError?.(page.error);
+        else handlers.onRuns(page.data.runs);
+      } catch (error) {
+        handlers.onError?.(
+          toMeshError({
+            code: "INVALID_ARGUMENT",
+            message: error instanceof Error ? error.message : "The run list is unreachable.",
+          }),
+        );
+      }
+      if (!stopped) timer = setTimeout(() => void poll(), intervalMs);
+    };
+    void poll();
+    return () => {
+      stopped = true;
+      if (timer !== undefined) clearTimeout(timer);
+    };
   }
 
   // -- Presence and status (not part of the use-case ports) ------------------

@@ -69,18 +69,5 @@ jobs:
       - name: Build app
         working-directory: apps/fullstack-fn-and-convex
         env:
-          DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
-          BETTER_AUTH_SECRET: placeholder-secret-for-build-validation
-          BETTER_AUTH_URL: http://localhost:3004
-          JWT_PRIVATE_JWK:
-            {
-              "kty": "RSA",
-              "n": "placeholder",
-              "e": "AQAB",
-              "kid": "placeholder",
-              "alg": "RS256",
-              "use": "sig",
-            }
-          JWT_KID: placeholder-kid
           VITE_CONVEX_URL: https://placeholder.convex.cloud
         run: bun run build

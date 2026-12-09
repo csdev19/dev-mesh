@@ -1,4 +1,3 @@
-export type { ITodoRepository } from "./todo.repository";
 export type {
   MeshResult,
   DeviceAuth,
@@ -24,4 +23,18 @@ export type {
   InboxPage,
   IInboxPort,
   ITelemetryPort,
+  UpsertActionFromHostInput,
+  ProposeRemoteEditInput,
+  SetActionApprovalInput,
+  ListActionsInput,
+  TriggerRunInput,
+  TriggeredRun,
+  ClaimRunInput,
+  CompleteRunInput,
+  ListRunsInput,
+  ActionRunPage,
+  IActionPort,
+  Unsubscribe,
+  RunStreamHandlers,
+  IRunStreamPort,
 } from "./meshControlPort";

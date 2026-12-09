@@ -24,8 +24,6 @@ Built with TypeScript, Bun, Turborepo, Convex, TanStack Start, StyleX, and DDD +
 - `packages/convex-api` (`@dev-mesh/convex-api`) — Convex schema and control-plane functions
 - `packages/web-ui` (`@dev-mesh/web-ui`) — Shared React UI components (shadcn-cssinjs on StyleX; exports built `dist/`)
 - `packages/tokens` (`@dev-mesh/tokens`) — Design tokens (StyleX tokens and shadcn CSS theme variables)
-- `packages/infra-auth` (`@dev-mesh/infra-auth`) — Auth infrastructure adapter
-- `packages/infra-db` (`@dev-mesh/infra-db`) — Drizzle database schema and repository adapters
 - `packages/config` (`@dev-mesh/config`) — Shared TypeScript base configs
 
 ## Getting Started
@@ -47,7 +45,6 @@ bun run dev
 - `bun run check-types` — Typecheck all workspaces
 - `bun run test` — Run workspace and script tests
 - `bun run lint` / `bun run format` — Lint (`oxlint`) and format (`oxfmt`)
-- `bun run db:push` / `db:studio` / `db:generate` / `db:migrate` — Database operations
 
 ## Architecture
 
