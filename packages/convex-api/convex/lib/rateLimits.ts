@@ -2,7 +2,8 @@ import { HOUR, MINUTE, RateLimiter } from "@convex-dev/rate-limiter";
 import { components } from "../_generated/api";
 
 /**
- * Global limits for the two unauthenticated entry points. Callers have no
+ * `pairingSubmit` and `workspaceCreate` are global limits for the two
+ * unauthenticated entry points. Callers have no
  * identity, so the buckets are singletons; they bound spam, while the
  * `failedAttempts >= 5` lockout bounds guessing.
  *
@@ -13,4 +14,7 @@ import { components } from "../_generated/api";
 export const rateLimiter = new RateLimiter(components.rateLimiter, {
   pairingSubmit: { kind: "token bucket", rate: 20, period: MINUTE, capacity: 20 },
   workspaceCreate: { kind: "token bucket", rate: 30, period: HOUR, capacity: 10 },
+  // Per authenticated device (key = device id): abuse bounds, not quotas.
+  inboxSend: { kind: "token bucket", rate: 30, period: MINUTE, capacity: 30 },
+  presenceHeartbeat: { kind: "token bucket", rate: 60, period: MINUTE, capacity: 60 },
 });

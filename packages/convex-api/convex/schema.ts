@@ -12,6 +12,17 @@ export const platformValidator = v.union(
   v.literal("web"),
 );
 
+export const inboxKindValidator = v.union(
+  v.literal("url"),
+  v.literal("localhost_url"),
+  v.literal("command"),
+  v.literal("code"),
+  v.literal("json"),
+  v.literal("diff"),
+  v.literal("error"),
+  v.literal("note"),
+);
+
 export const pairingStatusValidator = v.union(
   v.literal("open"),
   v.literal("pending"),
@@ -29,6 +40,16 @@ export const deviceInfoFields = {
   tailscaleHost: v.optional(v.string()),
   signPublicKey: v.string(),
 };
+
+/** Throttled device load snapshot written by `devices.updateTelemetry`. */
+export const telemetrySnapshotValidator = v.object({
+  cpuPct: v.number(),
+  memPct: v.number(),
+  gpuAvailable: v.boolean(),
+  gpuUtilPct: v.optional(v.number()),
+  activeRuns: v.number(),
+  updatedAt: v.number(),
+});
 
 export const pendingDeviceValidator = v.object({
   ...deviceInfoFields,
@@ -66,21 +87,41 @@ export default defineSchema({
     keyVersion: v.number(),
     /** Sealed new `workspaceKey` waiting for this device after a rotation. */
     pendingKey: v.optional(v.object({ keyVersion: v.number(), encryptedWorkspaceKey: v.string() })),
-    telemetry: v.optional(
-      v.object({
-        cpuPct: v.number(),
-        memPct: v.number(),
-        gpuAvailable: v.boolean(),
-        gpuUtilPct: v.optional(v.number()),
-        activeRuns: v.number(),
-        updatedAt: v.number(),
-      }),
-    ),
+    telemetry: v.optional(telemetrySnapshotValidator),
     createdAt: v.number(),
     revokedAt: v.optional(v.number()),
   })
     .index("by_workspace", ["workspaceId"])
     .index("by_tokenHash", ["tokenHash"]),
+
+  /**
+   * Mesh Inbox. The server only ever sees ciphertext: there is deliberately no
+   * plaintext column (title, preview, text) on this table. Cleartext metadata
+   * is limited to routing fields the UI filters on.
+   */
+  inboxItems: defineTable({
+    workspaceId: v.id("workspaces"),
+    sourceDeviceId: v.id("devices"),
+    keyVersion: v.number(),
+    /** Unpadded base64url AES-256-GCM output (ciphertext + tag). */
+    ciphertext: v.string(),
+    /** Unpadded base64url 96-bit GCM IV. */
+    nonce: v.string(),
+    /** Length of `ciphertext` in characters, kept for quota accounting. */
+    ciphertextSize: v.number(),
+    kind: inboxKindValidator,
+    /** Set by the client-side secret scanner; informational only. */
+    hasSecretWarning: v.boolean(),
+    projectTag: v.optional(v.string()),
+    pinned: v.boolean(),
+    /** Client-chosen idempotency key, unique per workspace. */
+    clientItemId: v.optional(v.string()),
+    expiresAt: v.optional(v.number()),
+    createdAt: v.number(),
+  })
+    .index("by_workspace_createdAt", ["workspaceId", "createdAt"])
+    .index("by_workspace_clientItemId", ["workspaceId", "clientItemId"])
+    .index("by_expiresAt", ["expiresAt"]),
 
   pairingSessions: defineTable({
     workspaceId: v.id("workspaces"),
