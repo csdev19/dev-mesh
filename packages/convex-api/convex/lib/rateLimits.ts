@@ -1,0 +1,16 @@
+import { HOUR, MINUTE, RateLimiter } from "@convex-dev/rate-limiter";
+import { components } from "../_generated/api";
+
+/**
+ * Global limits for the two unauthenticated entry points. Callers have no
+ * identity, so the buckets are singletons; they bound spam, while the
+ * `failedAttempts >= 5` lockout bounds guessing.
+ *
+ * Always call `limit(..., { throws: false })` and return the failure as data:
+ * the component's consumption is transactional, so a throwing mutation would
+ * roll the counter back and the limit would never trigger.
+ */
+export const rateLimiter = new RateLimiter(components.rateLimiter, {
+  pairingSubmit: { kind: "token bucket", rate: 20, period: MINUTE, capacity: 20 },
+  workspaceCreate: { kind: "token bucket", rate: 30, period: HOUR, capacity: 10 },
+});
