@@ -1,31 +1,46 @@
 import { makeFunctionReference } from "convex/server";
 import type { MeshError } from "@dev-mesh/domain/errors";
 import type {
+  ActionRunPage,
   ApprovePairingInput,
+  ClaimRunInput,
+  CompleteRunInput,
   CreateWorkspaceInput,
   CreateWorkspaceOutput,
   DeviceAuth,
+  IActionPort,
   IInboxPort,
   IPairingPort,
   IWorkspaceStore,
   InboxPage,
+  ListActionsInput,
   ListInboxItemsInput,
+  ListRunsInput,
   MeshResult,
   OpenPairingInput,
   OpenedPairing,
   PairingSessionView,
+  ProposeRemoteEditInput,
   SealedKeyForDevice,
   SendInboxItemInput,
   SentInboxItem,
+  SetActionApprovalInput,
   SubmitPairingRequestInput,
   SubmittedPairingRequest,
+  TriggerRunInput,
+  TriggeredRun,
+  UpsertActionFromHostInput,
   WorkspaceRecord,
 } from "@dev-mesh/domain/repositories";
 import {
+  ActionRecordSchema,
+  ActionRunSchema,
   DeviceSchema,
   InboxItemRecordSchema,
   PairingStatusSchema,
   PendingDeviceSchema,
+  type ActionRecord,
+  type ActionRun,
   type Device,
   type InboxItemRecord,
   type PairingStatus,
@@ -80,6 +95,19 @@ export const api = {
     list: query("presence:list"),
     disconnect: mutation("presence:disconnect"),
   },
+  actions: {
+    upsertFromHost: mutation("actions:upsertFromHost"),
+    proposeRemoteEdit: mutation("actions:proposeRemoteEdit"),
+    setApprovalStatus: mutation("actions:setApprovalStatus"),
+    list: query("actions:list"),
+    remove: mutation("actions:remove"),
+  },
+  actionRuns: {
+    trigger: mutation("actionRuns:trigger"),
+    claim: mutation("actionRuns:claim"),
+    complete: mutation("actionRuns:complete"),
+    listRecent: query("actionRuns:listRecent"),
+  },
   pairingSessions: {
     open: mutation("pairingSessions:open"),
     submitRequest: mutation("pairingSessions:submitRequest"),
@@ -130,6 +158,16 @@ const WorkspaceSchema = z.object({
   name: z.string(),
   keyVersion: z.number(),
   createdAt: z.number(),
+});
+
+const TriggeredRunSchema = z.object({
+  id: z.string().min(1),
+  runId: z.string().min(1),
+  status: z.literal("queued"),
+});
+const RunPageSchema = z.object({
+  runs: z.array(z.unknown()),
+  nextCursor: z.string().optional(),
 });
 
 type PendingKey = z.infer<typeof PendingKeySchema>;
@@ -228,6 +266,47 @@ function parseInboxPage(data: unknown): InboxPage | null {
   return { items, nextCursor: page.data.nextCursor };
 }
 
+/**
+ * A catalog row that fails the domain schema is dropped, never shown or run: a
+ * malformed or tampered row must not blank the whole Actions screen, and it is
+ * not trustworthy enough to sign a run for.
+ */
+function parseActions(rows: unknown): ActionRecord[] | null {
+  if (!Array.isArray(rows)) return null;
+  const out: ActionRecord[] = [];
+  for (const row of rows) {
+    const action = ActionRecordSchema.safeParse(row);
+    if (action.success) out.push(action.data);
+  }
+  return out;
+}
+
+function parseAction(data: unknown): ActionRecord | null {
+  const action = ActionRecordSchema.safeParse(data);
+  return action.success ? action.data : null;
+}
+
+function parseRun(data: unknown): ActionRun | null {
+  const run = ActionRunSchema.safeParse(data);
+  return run.success ? run.data : null;
+}
+
+function parseRunPage(data: unknown): ActionRunPage | null {
+  const page = RunPageSchema.safeParse(data);
+  if (!page.success) return null;
+  const runs: ActionRun[] = [];
+  for (const raw of page.data.runs) {
+    const run = ActionRunSchema.safeParse(raw);
+    if (run.success) runs.push(run.data);
+  }
+  return { runs, nextCursor: page.data.nextCursor };
+}
+
+/** Deep copy without `undefined` fields: Convex rejects them anywhere in arguments. */
+function stripUndefined<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
 function parsePending(data: unknown): PendingJoinSnapshot | null {
   const record = data as { status?: unknown; pendingDevice?: unknown } | null;
   if (record === null || typeof record !== "object") return null;
@@ -254,7 +333,7 @@ export interface WebControlPlaneOptions {
  * use cases depend on, plus the live subscriptions the views render from.
  * Contains no business rules; it translates arguments and envelopes only.
  */
-export interface WebControlPlane extends IWorkspaceStore, IPairingPort, IInboxPort {
+export interface WebControlPlane extends IWorkspaceStore, IPairingPort, IInboxPort, IActionPort {
   getPendingWorkspaceKey(
     auth: DeviceAuth,
   ): MeshResult<{ keyVersion: number; encryptedWorkspaceKey: string } | null>;
@@ -276,6 +355,14 @@ export interface WebControlPlane extends IWorkspaceStore, IPairingPort, IInboxPo
     auth: DeviceAuth,
     sessionId: string,
     listener: Listener<PendingJoinSnapshot>,
+  ): Unsubscribe;
+  /** The workspace's action catalog, live (approval status changes appear as hosts approve). */
+  watchActions(auth: DeviceAuth, listener: Listener<ActionRecord[]>): Unsubscribe;
+  /** The newest runs of the workspace (`actionRuns.listRecent`), live; newest first. */
+  watchRecentRuns(
+    auth: DeviceAuth,
+    input: ListRunsInput,
+    listener: Listener<ActionRunPage>,
   ): Unsubscribe;
 }
 
@@ -520,6 +607,96 @@ export function createWebControlPlane(
         "remove response",
       ),
 
+    // -- IActionPort ------------------------------------------------------------
+    upsertFromHost: (auth, input: UpsertActionFromHostInput) =>
+      call<ActionRecord>(
+        () =>
+          convex.mutation(api.actions.upsertFromHost, {
+            ...authArgs(auth),
+            definition: stripUndefined(input.definition),
+            versionHash: input.versionHash,
+          }),
+        parseAction,
+        "action",
+      ),
+
+    proposeRemoteEdit: (auth, input: ProposeRemoteEditInput) =>
+      call<ActionRecord>(
+        () =>
+          convex.mutation(
+            api.actions.proposeRemoteEdit,
+            stripUndefined({
+              ...authArgs(auth),
+              ...(input.actionId !== undefined ? { actionId: input.actionId } : {}),
+              targetDeviceId: input.targetDeviceId,
+              definition: input.definition,
+              versionHash: input.versionHash,
+              ...(input.proposerSignature !== undefined
+                ? { proposerSignature: input.proposerSignature }
+                : {}),
+              proposedAt: input.proposedAt,
+            }),
+          ),
+        parseAction,
+        "action",
+      ),
+
+    setApprovalStatus: (auth, input: SetActionApprovalInput) =>
+      call<ActionRecord>(
+        () => convex.mutation(api.actions.setApprovalStatus, { ...authArgs(auth), ...input }),
+        parseAction,
+        "action",
+      ),
+
+    listActions: (auth, input: ListActionsInput = {}) =>
+      call<ActionRecord[]>(
+        () => convex.query(api.actions.list, defined({ ...authArgs(auth), ...input })),
+        parseActions,
+        "action list",
+      ),
+
+    removeAction: (auth, actionId) =>
+      call<void>(
+        () => convex.mutation(api.actions.remove, { ...authArgs(auth), actionId }),
+        nothing,
+        "remove response",
+      ),
+
+    triggerRun: (auth, input: TriggerRunInput) =>
+      call<TriggeredRun>(
+        () =>
+          convex.mutation(api.actionRuns.trigger, {
+            ...input,
+            tokenHash: auth.tokenHash,
+          }),
+        (data) => {
+          const parsed = TriggeredRunSchema.safeParse(data);
+          return parsed.success ? parsed.data : null;
+        },
+        "trigger response",
+      ),
+
+    claimRun: (auth, input: ClaimRunInput) =>
+      call<ActionRun>(
+        () => convex.mutation(api.actionRuns.claim, { ...authArgs(auth), runId: input.runId }),
+        parseRun,
+        "run",
+      ),
+
+    completeRun: (auth, input: CompleteRunInput) =>
+      call<ActionRun>(
+        () => convex.mutation(api.actionRuns.complete, defined({ ...authArgs(auth), ...input })),
+        parseRun,
+        "run",
+      ),
+
+    listRuns: (auth, input: ListRunsInput = {}) =>
+      call<ActionRunPage>(
+        () => convex.query(api.actionRuns.listRecent, defined({ ...authArgs(auth), ...input })),
+        parseRunPage,
+        "run page",
+      ),
+
     // -- Presence ---------------------------------------------------------------
     heartbeat: (auth, sessionId, intervalMs) =>
       call<{ sessionToken: string }>(
@@ -554,6 +731,16 @@ export function createWebControlPlane(
         defined({ ...authArgs(auth), ...input }),
         parseInboxPage,
         "inbox page",
+        listener,
+      ),
+    watchActions: (auth, listener) =>
+      watch(api.actions.list, authArgs(auth), parseActions, "action list", listener),
+    watchRecentRuns: (auth, input, listener) =>
+      watch(
+        api.actionRuns.listRecent,
+        defined({ ...authArgs(auth), ...input }),
+        parseRunPage,
+        "run page",
         listener,
       ),
     watchPending: (auth, sessionId, listener) =>

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "@tanstack/react-router";
 import * as stylex from "@stylexjs/stylex";
 import { tokens } from "@dev-mesh/tokens/tokens.stylex";
 import { Alert, AlertDescription, Badge, Button } from "@dev-mesh/web-ui";
@@ -47,6 +48,8 @@ export interface InboxItemHandlers {
   readonly onCopy: (row: InboxRow) => Promise<void> | void;
   readonly onTogglePin: (row: InboxRow) => Promise<void> | void;
   readonly onDelete: (row: InboxRow) => Promise<void> | void;
+  /** Owner devices: offer a link from a command or localhost item to the Actions screen. */
+  readonly canRunActions?: boolean;
 }
 
 /**
@@ -59,6 +62,7 @@ export function InboxItemCard({
   onCopy,
   onTogglePin,
   onDelete,
+  canRunActions = false,
 }: { readonly row: InboxRow } & InboxItemHandlers) {
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -131,6 +135,13 @@ export function InboxItemCard({
             {copied ? "Copied" : "Copy"}
           </Button>
         )}
+        {canRunActions &&
+          row.readable &&
+          (row.kind === "command" || row.kind === "localhost_url") && (
+            <Button size="sm" variant="outline" render={<Link to="/actions" />}>
+              Run action…
+            </Button>
+          )}
         {row.canManage && (
           <>
             <Button

@@ -62,6 +62,7 @@ function InboxScreen({ session }: { readonly session: ReadySession }) {
       loading={inbox.loading}
       error={actionError ?? inbox.error?.message ?? null}
       composer={<Composer onSend={send} />}
+      canRunActions={actions.can("triggerRun")}
       onCopy={async (row) => {
         if (row.text !== undefined) await navigator.clipboard.writeText(row.text);
       }}

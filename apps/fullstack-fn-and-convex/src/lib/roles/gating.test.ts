@@ -7,8 +7,9 @@ const OWNER_ONLY: Capability[] = [
   "rotateKey",
   "editActions",
   "triggerRun",
+  "readRunOutput",
 ];
-const EVERYONE: Capability[] = ["viewNodes", "sendInbox", "copyInbox", "syncKey"];
+const EVERYONE: Capability[] = ["viewNodes", "sendInbox", "copyInbox", "syncKey", "viewActions"];
 
 describe("role matrix", () => {
   it("lets an owner do everything", () => {
@@ -18,7 +19,7 @@ describe("role matrix", () => {
   });
 
   it.each(["guest", "runner"] as const)(
-    "%s can view nodes and send or copy inbox items only",
+    "%s can view nodes and actions and send or copy inbox items only",
     (role) => {
       for (const capability of EVERYONE) expect(can(role, capability)).toBe(true);
       for (const capability of OWNER_ONLY) expect(can(role, capability)).toBe(false);

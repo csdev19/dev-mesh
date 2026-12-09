@@ -1,7 +1,9 @@
 import {
   approveJoin,
+  computeActionVersionHash,
   getPendingJoin,
   listInboxItems,
+  openActionRunOutput,
   openPairing,
   openSealedWorkspaceKey,
   rejectJoin,
@@ -9,7 +11,9 @@ import {
   revokeDevice,
   rotateWorkspaceKey,
   sendInboxItem,
+  signActionProposal,
   toggleInboxItemPin,
+  triggerActionRun,
   type AppResult,
   type ApproveJoinOutput,
   type ListInboxItemsOutput,
@@ -20,12 +24,21 @@ import {
 } from "@dev-mesh/application";
 import { hashToken } from "@dev-mesh/crypto";
 import type { InboxPage, IInboxPort, IPairingPort } from "@dev-mesh/domain/repositories";
-import type { DeviceRole } from "@dev-mesh/domain/schemas";
+import {
+  ActionDefinitionSchema,
+  type ActionDefinition,
+  type ActionRecord,
+  type ActionRun,
+  type ActionSpec,
+  type DeviceRole,
+} from "@dev-mesh/domain/schemas";
+import type { TriggeredRun } from "@dev-mesh/domain/repositories";
 import type { PendingJoinSnapshot, WebControlPlane } from "../control-plane/controlPlane";
 import { can, canManageInboxItem, gate, type Capability } from "../roles/gating";
 import { toLocalCredentials, type WebCredentials } from "../web-keystore/credentials";
 import type { WebKeyStore } from "../web-keystore/keyStore";
 import { asCredentialStore, asTrustStore } from "../web-keystore/portAdapters";
+import { sanitizeRunOutput, type RunOutputResult } from "../views/runOutput";
 
 export interface DeviceActionsDeps {
   readonly credentials: WebCredentials;
@@ -154,6 +167,107 @@ export function createDeviceActions(deps: DeviceActionsDeps) {
         return { data: pending.data.keyVersion as number | null, error: null };
       }),
 
+    // -- Actions -------------------------------------------------------------------
+    /**
+     * Signs and queues one run. Owner only (a guest or runner never reaches the
+     * control plane), and only for an approved action whose catalog hash matches
+     * its own fields, so a row altered in the control plane is never signed for.
+     * The parameters are validated by `createSignedActionRun` with the rule the
+     * runner applies; nothing but declared parameters can enter the signed run.
+     */
+    runAction: (input: {
+      readonly action: ActionRecord;
+      readonly params: Readonly<Record<string, string>>;
+    }): Promise<AppResult<TriggeredRun>> =>
+      guarded("triggerRun", async () => {
+        const { action } = input;
+        if (action.approvalStatus !== "approved") {
+          return refuse("This action is not approved on its host, so it cannot run yet.");
+        }
+        const spec = specOf(action);
+        if ((await computeActionVersionHash(spec)) !== action.versionHash) {
+          return refuse("The catalog entry does not match its version hash. Reload and retry.");
+        }
+        return triggerActionRun(
+          { actions: plane, ...(deps.now ? { now: deps.now } : {}) },
+          {
+            credentials: local,
+            actionId: action.id,
+            targetDeviceId: action.targetDeviceId,
+            definition: spec,
+            params: input.params,
+          },
+        );
+      }),
+
+    /**
+     * Proposes an edit of an action on ANOTHER host. The proposal carries an
+     * Ed25519 `proposerSignature` over the new version hash, which a host with
+     * `--trust-owners` can verify; otherwise the edit waits in `pending_approval`
+     * until `dev-mesh approve` runs on that host. Owner only.
+     */
+    proposeActionEdit: (input: {
+      readonly action: ActionRecord;
+      readonly definition: ActionDefinition;
+    }): Promise<AppResult<ActionRecord>> =>
+      guarded("editActions", async () => {
+        const { action } = input;
+        if (action.targetDeviceId === credentials.deviceId) {
+          return refuse("An action is edited on its own host, not from this device.");
+        }
+        const definition = ActionDefinitionSchema.safeParse(input.definition);
+        if (!definition.success) {
+          return refuse(`The edited action is invalid: ${definition.error.message}`);
+        }
+        if (definition.data.slug !== action.slug) return refuse("The slug cannot be changed.");
+        const versionHash = await computeActionVersionHash(definition.data);
+        const proposedAt = (deps.now ?? Date.now)();
+        const signature = await signActionProposal(local.signPrivateKey, {
+          workspaceId: credentials.workspaceId,
+          actionId: action.id,
+          targetDeviceId: action.targetDeviceId,
+          proposerDeviceId: credentials.deviceId,
+          versionHash,
+          issuedAt: proposedAt,
+        });
+        if (signature.error) return { data: null, error: signature.error };
+        return plane.proposeRemoteEdit(await authFor(local), {
+          actionId: action.id,
+          targetDeviceId: action.targetDeviceId,
+          definition: definition.data,
+          versionHash,
+          proposerSignature: signature.data,
+          proposedAt,
+        });
+      }),
+
+    /**
+     * Decrypts a run's 16 KB output tail under the key this device holds and
+     * returns it sanitised for plain-text display. Owner only. The key never
+     * leaves this function; a run sealed under another key version is reported
+     * as such instead of attempting a decryption that cannot work.
+     */
+    openRunOutput: async (run: ActionRun): Promise<RunOutputResult> => {
+      const denied = gate(role, "readRunOutput");
+      if (denied.error !== null) return { kind: "failed", message: denied.error.message };
+      if (run.outputCiphertext === undefined) return { kind: "none" };
+      if (run.outputKeyVersion !== credentials.keyVersion) return { kind: "different_key" };
+      const opened = await openActionRunOutput(
+        { [credentials.keyVersion]: credentials.workspaceKey },
+        // The AAD binds the run to THIS workspace, whatever the row claims.
+        { ...run, workspaceId: credentials.workspaceId },
+      );
+      if (opened.error !== null) {
+        return {
+          kind: "failed",
+          message: "Could not decrypt this output. It may have been altered.",
+        };
+      }
+      return opened.data === null
+        ? { kind: "none" }
+        : { kind: "text", text: sanitizeRunOutput(opened.data) };
+    },
+
     // -- Inbox (every role) ------------------------------------------------------
     sendInbox: (input: SendFromComposerInput): Promise<AppResult<SendInboxItemOutput>> =>
       guarded("sendInbox", () =>
@@ -214,6 +328,20 @@ export function createDeviceActions(deps: DeviceActionsDeps) {
 }
 
 export type DeviceActions = ReturnType<typeof createDeviceActions>;
+
+const refuse = <T>(message: string): AppResult<T> =>
+  ({ data: null, error: { code: "INVALID_INPUT", message } }) as AppResult<T>;
+
+/** The part of a catalog row the host approves and the version hash covers. */
+function specOf(action: ActionRecord): ActionSpec {
+  return {
+    executable: action.executable,
+    argsTemplate: action.argsTemplate,
+    paramsSchema: action.paramsSchema,
+    cwd: action.cwd,
+    timeoutMs: action.timeoutMs,
+  };
+}
 
 async function authFor(local: ReturnType<typeof toLocalCredentials>) {
   return { workspaceId: local.workspaceId, tokenHash: await hashToken(local.deviceToken) };

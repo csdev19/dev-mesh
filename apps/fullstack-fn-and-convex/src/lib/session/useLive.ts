@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { MeshError } from "@dev-mesh/domain/errors";
+import type { ActionRecord, ActionRun } from "@dev-mesh/domain/schemas";
 import type { AppError, InboxItemView } from "@dev-mesh/application";
 import type { DeviceWithTelemetry, PresenceEntry } from "../control-plane/controlPlane";
 import type { ReadySession } from "./SessionProvider";
@@ -45,6 +46,24 @@ export const useDevices = (session: ReadySession): Live<DeviceWithTelemetry[]> =
 
 export const usePresence = (session: ReadySession): Live<PresenceEntry[]> =>
   useSubscription(session, (s, listener) => s.plane.watchPresence(s.auth, listener));
+
+export const useActions = (session: ReadySession): Live<ActionRecord[]> =>
+  useSubscription(session, (s, listener) => s.plane.watchActions(s.auth, listener));
+
+/** How many of the workspace's newest runs the Actions screen follows (the API caps a page at 50). */
+export const RECENT_RUNS_LIMIT = 50;
+
+/** The workspace's newest runs, live: a run moves queued, running, finished as the host reports. */
+export const useRecentRuns = (session: ReadySession): Live<ActionRun[]> =>
+  useSubscription<ActionRun[]>(session, (s, listener) =>
+    s.plane.watchRecentRuns(s.auth, { limit: RECENT_RUNS_LIMIT }, (result) =>
+      listener(
+        result.error === null
+          ? { data: [...result.data.runs], error: null }
+          : { data: null, error: result.error },
+      ),
+    ),
+  );
 
 /**
  * The inbox, decrypted on this device. The control plane only ever sends

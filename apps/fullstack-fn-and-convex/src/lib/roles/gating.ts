@@ -15,13 +15,30 @@ export type Capability =
   | "revokeDevice"
   | "rotateKey"
   | "syncKey"
+  | "viewActions"
   | "editActions"
-  | "triggerRun";
+  | "triggerRun"
+  | "readRunOutput";
 
-const GUEST: readonly Capability[] = ["viewNodes", "sendInbox", "copyInbox", "syncKey"];
+const GUEST: readonly Capability[] = [
+  "viewNodes",
+  "sendInbox",
+  "copyInbox",
+  "syncKey",
+  // The catalog and run statuses hold no secrets; the output tail may, so it is owner-only.
+  "viewActions",
+];
 
 const MATRIX: Readonly<Record<DeviceRole, readonly Capability[]>> = {
-  owner: [...GUEST, "approvePairing", "revokeDevice", "rotateKey", "editActions", "triggerRun"],
+  owner: [
+    ...GUEST,
+    "approvePairing",
+    "revokeDevice",
+    "rotateKey",
+    "editActions",
+    "triggerRun",
+    "readRunOutput",
+  ],
   // A runner executes work; it does not administer the workspace or trigger runs.
   runner: GUEST,
   guest: GUEST,
