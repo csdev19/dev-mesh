@@ -1,4 +1,3 @@
-export type { ITodoRepository } from "./todo.repository";
 export type {
   MeshResult,
   DeviceAuth,

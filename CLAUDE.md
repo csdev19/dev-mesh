@@ -13,7 +13,7 @@ re-document them here):
 - **Architecture & the dependency rule** — [architecture/](https://github.com/csdev19/general-knowledge/blob/main/architecture/README.md)
   (`domain <- application <- infra-*`; `infra-*` naming convention; import rules).
 - **Convex (realtime pattern)** — [convex/](https://github.com/csdev19/general-knowledge/blob/main/convex/README.md)
-  (client connection, Better Auth hosted in Convex, pinned SDK versions).
+  (client connection, zero-account Convex-only model with no hosted auth provider, pinned SDK versions).
 - **web-ui `dist/` build strategy** — [web/web-ui-package.md](https://github.com/csdev19/general-knowledge/blob/main/web/web-ui-package.md).
 - **Cloudflare Wrangler & env config** — [monorepos/wrangler-env-config.md](https://github.com/csdev19/general-knowledge/blob/main/monorepos/wrangler-env-config.md).
 

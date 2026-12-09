@@ -10,7 +10,6 @@
 
 import type * as actionRuns from "../actionRuns.js";
 import type * as actions from "../actions.js";
-import type * as categories from "../categories.js";
 import type * as devices from "../devices.js";
 import type * as inboxItems from "../inboxItems.js";
 import type * as lib_actionRules from "../lib/actionRules.js";
@@ -24,7 +23,6 @@ import type * as lib_validation from "../lib/validation.js";
 import type * as lib_views from "../lib/views.js";
 import type * as pairingSessions from "../pairingSessions.js";
 import type * as presence from "../presence.js";
-import type * as todos from "../todos.js";
 import type * as workspaces from "../workspaces.js";
 
 import type {
@@ -36,7 +34,6 @@ import type {
 declare const fullApi: ApiFromModules<{
   actionRuns: typeof actionRuns;
   actions: typeof actions;
-  categories: typeof categories;
   devices: typeof devices;
   inboxItems: typeof inboxItems;
   "lib/actionRules": typeof lib_actionRules;
@@ -50,7 +47,6 @@ declare const fullApi: ApiFromModules<{
   "lib/views": typeof lib_views;
   pairingSessions: typeof pairingSessions;
   presence: typeof presence;
-  todos: typeof todos;
   workspaces: typeof workspaces;
 }>;
 

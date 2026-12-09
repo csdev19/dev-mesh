@@ -113,17 +113,6 @@ export const pendingDeviceValidator = v.object({
 });
 
 export default defineSchema({
-  // Template tables used by apps/fullstack-fn-and-convex.
-  categories: defineTable({
-    name: v.string(),
-    type: v.union(v.literal("general"), v.literal("user-personal")),
-  }).index("by_type", ["type"]),
-  todos: defineTable({
-    title: v.string(),
-    completed: v.boolean(),
-    subject: v.string(),
-  }).index("by_subject", ["subject"]),
-
   // Dev Mesh control plane (docs/architecture/03-data-model.md).
   workspaces: defineTable({
     workspaceHash: v.string(),
