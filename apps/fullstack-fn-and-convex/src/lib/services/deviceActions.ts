@@ -50,7 +50,7 @@ import { createAttachPlan, type AttachPlan } from "../dataPlane/attach";
 export interface HostKeyTrust {
   /** No pairing pin and no earlier attach: the key comes from the control plane only. */
   readonly firstUse: boolean;
-  /** Short fingerprint of the host key, as `dev-mesh status` prints it on that machine. */
+  /** Short fingerprint of the host key, as `dev-mesh devices` prints it on that machine. */
   readonly fingerprint: string;
   /** Remembers the key after the first successful attach; a no-op afterwards. */
   readonly commit: () => Promise<void>;

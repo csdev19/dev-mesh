@@ -360,7 +360,7 @@ function OpenDrawer({
       {hostKey?.firstUse === true && (
         <p role="note" data-testid="first-use-banner" {...stylex.props(styles.banner)}>
           First connection to this host — verify the fingerprint matches{" "}
-          <code>dev-mesh status</code> on that machine: <code>{hostKey.fingerprint}</code>
+          <code>dev-mesh devices</code> on that machine: <code>{hostKey.fingerprint}</code>
         </p>
       )}
       <p

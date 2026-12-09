@@ -214,7 +214,7 @@ describe("TerminalDrawer", () => {
     render(ui);
     const banner = await screen.findByTestId("first-use-banner");
     expect(banner).toHaveTextContent(/First connection to this host/);
-    expect(banner).toHaveTextContent(/dev-mesh status/);
+    expect(banner).toHaveTextContent(/dev-mesh devices/);
     expect(banner).toHaveTextContent("ab12 cd34 ef56 7890");
     expect(screen.getByTestId("host-fingerprint")).toHaveTextContent("ab12 cd34 ef56 7890");
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Attached."), {
