@@ -4,6 +4,7 @@ export default defineConfig({
   // Entry points for each domain layer
   entry: {
     constants: "src/constants/index.ts",
+    errors: "src/errors/index.ts",
     types: "src/types/index.ts",
     schemas: "src/schemas/index.ts",
     repositories: "src/repositories/index.ts",
