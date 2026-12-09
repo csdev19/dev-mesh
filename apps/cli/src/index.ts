@@ -5,6 +5,7 @@ import { CRYPTO_PROTOCOL_VERSION } from "@dev-mesh/crypto";
 import { parseArgs } from "./args";
 import { actionsCommand } from "./commands/actions";
 import { approveCommand } from "./commands/approve";
+import { trustCommand } from "./commands/trust";
 import { devicesCommand } from "./commands/devices";
 import { EXIT_FAILURE, EXIT_OK, EXIT_USAGE } from "./commands/common";
 import { clipCommand } from "./commands/clip";
@@ -47,6 +48,12 @@ export const CLI_COMMANDS: readonly CliCommandSpec[] = [
     description: "Join an existing mesh with a pairing code",
   },
   { name: "devices", usage: "devices", description: "List the devices of the workspace" },
+  {
+    name: "trust",
+    usage: "trust <deviceId>",
+    description:
+      "Pin another owner device's signing key here, after comparing its fingerprint, so its runs are accepted",
+  },
   {
     name: "revoke",
     usage: "revoke <deviceId> [--rotate]",
@@ -109,6 +116,7 @@ const HANDLERS: Readonly<Record<string, Command>> = {
   pair: pairCommand,
   join: joinCommand,
   devices: devicesCommand,
+  trust: trustCommand,
   revoke: revokeCommand,
   "rotate-key": rotateKeyCommand,
   "sync-key": syncKeyCommand,

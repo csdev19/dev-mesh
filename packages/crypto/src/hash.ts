@@ -23,6 +23,18 @@ export async function sha256Hex(input: string | Uint8Array): Promise<string> {
   return toHex(await digest(toBytes(input)));
 }
 
+/**
+ * A short, human-comparable fingerprint of a device's signing public key: the
+ * first 16 hex characters of its SHA-256, in four groups (`ab12 cd34 ef56 7890`).
+ * It exists so an owner can compare a device's identity out-of-band before
+ * pinning it; 64 bits is enough to make a substituted key obvious by eye, and
+ * it never replaces the full key in any check.
+ */
+export async function signKeyFingerprint(signPublicKey: string): Promise<string> {
+  const hex = (await sha256Hex(signPublicKey)).slice(0, 16);
+  return hex.replace(/(.{4})(?=.)/g, "$1 ");
+}
+
 /** Generates a 256-bit bearer `deviceToken` (base64url, 43 chars). */
 export function generateDeviceToken(): string {
   return base64urlEncode(randomBytes(32));

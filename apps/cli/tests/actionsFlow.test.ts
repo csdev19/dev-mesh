@@ -8,6 +8,7 @@ import {
   ActionSpecSchema,
   LocalCredentialsSchema,
 } from "@dev-mesh/domain/schemas";
+import { signKeyFingerprint } from "@dev-mesh/crypto";
 import { deviceAuth } from "../src/commands/common";
 import { InflightStore } from "../src/runner/inflight";
 import { ConvexControlPlane } from "../src/transport/convexControlPlane";
@@ -339,6 +340,93 @@ describe("what the runner refuses", () => {
     } finally {
       guest.dispose();
     }
+  });
+});
+
+describe("a second owner device", () => {
+  let owner2: TestDevice;
+
+  beforeEach(async () => {
+    owner2 = new TestDevice("laptop", t);
+    owner.stdout.length = 0;
+    await pairDevices(owner, owner2, URL, "owner");
+    await addHello();
+    expect(await runner.run("actions", "sync"), runner.output).toBe(0);
+  });
+
+  afterEach(() => owner2.dispose());
+
+  const deviceIdOf = (device: TestDevice): string => device.credentials().deviceId as string;
+
+  it("is refused NOT_OWNER by the runner until `trust`, and accepted after", async () => {
+    await startDaemon(runner);
+
+    expect(
+      await owner2.run("run", "pixel-laptop", "hello", "--param", "who=eve"),
+      owner2.output,
+    ).toBe(0);
+    const before = (await runRows()).find((row) => row.issuerDeviceId === deviceIdOf(owner2));
+    expect(before).toBeDefined();
+    const refused = await waitForStatus((before as { runId: string }).runId, "rejected");
+    expect(refused.rejectionReason).toBe("NOT_OWNER");
+    expect(refused.output).toBeUndefined();
+
+    // The runner's owner compares the fingerprint, then confirms.
+    const expected = await signKeyFingerprint(owner2.credentials().signPublicKey as string);
+    runner.answer = async (question) => (question.includes("Does it match") ? "y" : "");
+    expect(await runner.run("trust", deviceIdOf(owner2)), runner.output).toBe(0);
+    expect(runner.output).toContain(expected);
+    expect(runner.output).toContain("laptop");
+
+    expect(
+      await owner2.run("run", "pixel-laptop", "hello", "--param", "who=bob", "--wait"),
+      owner2.output,
+    ).toBe(0);
+    expect(owner2.output).toContain("hello bob");
+  });
+
+  it("changes nothing when the fingerprint is not confirmed", async () => {
+    runner.answer = async () => "n";
+    expect(await runner.run("trust", deviceIdOf(owner2))).not.toBe(0);
+    expect(runner.output).toContain("nothing changed");
+    const trust = JSON.parse(
+      readFileSync(join(runner.home, ".dev-mesh", "trust-cache.json"), "utf8"),
+    ) as { devices: Record<string, unknown> };
+    expect(Object.keys(trust.devices)).not.toContain(deviceIdOf(owner2));
+  });
+
+  it("only pins live owner devices", async () => {
+    runner.answer = async () => "y";
+    // A guest is not an owner.
+    const guest = new TestDevice("phone", t);
+    try {
+      owner.stdout.length = 0;
+      await pairDevices(owner, guest, URL, "guest");
+      expect(await runner.run("trust", deviceIdOf(guest))).not.toBe(0);
+      expect(runner.output).toContain("not an owner");
+    } finally {
+      guest.dispose();
+    }
+    // An unknown id, then this device itself.
+    expect(await runner.run("trust", "dev_missing")).not.toBe(0);
+    expect(runner.output).toContain("no device");
+    expect(await runner.run("trust", deviceIdOf(runner))).not.toBe(0);
+    // A revoked owner.
+    expect(await owner.run("revoke", deviceIdOf(owner2)), owner.output).toBe(0);
+    expect(await runner.run("trust", deviceIdOf(owner2))).not.toBe(0);
+    expect(runner.output).toContain("revoked");
+  });
+
+  it("shows each owner's key fingerprint in `devices`", async () => {
+    expect(await runner.run("devices"), runner.output).toBe(0);
+    for (const device of [owner, owner2]) {
+      const fingerprint = await signKeyFingerprint(device.credentials().signPublicKey as string);
+      expect(runner.output).toContain(fingerprint);
+    }
+    const runnerFingerprint = await signKeyFingerprint(
+      runner.credentials().signPublicKey as string,
+    );
+    expect(runner.output).not.toContain(runnerFingerprint);
   });
 });
 

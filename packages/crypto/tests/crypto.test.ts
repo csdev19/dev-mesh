@@ -24,6 +24,7 @@ import {
   sealPayload,
   sealWorkspaceKey,
   sha256Hex,
+  signKeyFingerprint,
   signCanonical,
   verifyCanonical,
 } from "../src/index";
@@ -94,6 +95,12 @@ describe("hashing", () => {
     expect(await sha256Hex("abc")).toBe(
       "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
     );
+  });
+
+  it("fingerprints a signing key as the first 16 hex of its SHA-256, in groups of four", async () => {
+    // sha256("abc") starts with ba7816bf8f01cfea.
+    expect(await signKeyFingerprint("abc")).toBe("ba78 16bf 8f01 cfea");
+    expect(await signKeyFingerprint("abd")).not.toBe(await signKeyFingerprint("abc"));
   });
 
   it("hashes tokens stably and distinctly from raw sha256", async () => {

@@ -1,3 +1,4 @@
+import { signKeyFingerprint } from "@dev-mesh/crypto";
 import type { ParsedArgs } from "../args";
 import type { CliContext } from "../context";
 import type { TrustVerdict } from "../storage/trustCache";
@@ -21,6 +22,15 @@ export async function devicesCommand(_args: ParsedArgs, ctx: CliContext): Promis
   ctx.io.out(
     `Workspace "${workspace.data.name}" (key version ${String(workspace.data.keyVersion)})`,
   );
+  const fingerprints = new Map(
+    await Promise.all(
+      devices.data
+        .filter((device) => device.role === "owner")
+        .map(
+          async (device) => [device.id, await signKeyFingerprint(device.signPublicKey)] as const,
+        ),
+    ),
+  );
   const rows = devices.data.map((device) => [
     device.id === credentials.deviceId ? "*" : " ",
     device.id,
@@ -29,6 +39,7 @@ export async function devicesCommand(_args: ParsedArgs, ctx: CliContext): Promis
     device.platform,
     `v${String(device.keyVersion)}`,
     statusOf(device, verdicts[device.id], credentials.deviceId),
+    fingerprints.get(device.id) ?? "",
   ]);
   const widths = rows.reduce<number[]>(
     (acc, row) => row.map((cell, i) => Math.max(acc[i] ?? 0, cell.length)),
@@ -42,11 +53,12 @@ export async function devicesCommand(_args: ParsedArgs, ctx: CliContext): Promis
         .trimEnd(),
     );
   }
-  ctx.io.out("(* = this device)");
+  ctx.io.out("(* = this device; the last column is an owner's key fingerprint)");
   if (rows.some((row) => row[6] === "unverified")) {
     ctx.io.out(
       "unverified: this machine never confirmed that device's keys through a pairing. " +
-        "A rotation is refused while one is active; revoke it, or pair it from this machine.",
+        "A rotation is refused while one is active; revoke it, or pair it from this machine. " +
+        "To accept runs signed by another owner device, compare its fingerprint and run `dev-mesh trust <deviceId>`.",
     );
   }
   if (rows.some((row) => row[6] === "KEYS CHANGED")) {
