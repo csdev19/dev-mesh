@@ -100,6 +100,8 @@ export {
   MAX_ACTION_PARAM_VALUE_LENGTH,
   MAX_ACTION_TIMEOUT_MS,
   compileParamPattern,
+  hasUnsafeTextChars,
+  neutralizeUnsafeText,
   isCwdAllowed,
   isPatternSafe,
   normalizeAbsolutePath,

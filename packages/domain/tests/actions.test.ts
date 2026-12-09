@@ -13,6 +13,7 @@ import {
   isCwdAllowed,
   isPatternSafe,
   normalizeAbsolutePath,
+  hasUnsafeTextChars,
   validateParamValue,
 } from "../src/schemas";
 import type { IActionPort, IRunStreamPort } from "../src/repositories";
@@ -105,6 +106,21 @@ describe("parameter rules", () => {
     }
   });
 
+  it("caps unbounded quantifiers at two", () => {
+    expect(isPatternSafe("[a-z]*[a-z]*[a-z]*[a-z]*!")).toBe(false);
+    expect(isPatternSafe("[a-z]+\\.[a-z]+")).toBe(true);
+    expect(isPatternSafe("a{1,}b{2,}c{3,}")).toBe(false);
+    expect(isPatternSafe("a{1,5}b{2,6}c{3}d{4}")).toBe(true);
+    expect(compileParamPattern("[a-z]*[a-z]*[a-z]*[a-z]*!")).toBeNull();
+  });
+
+  it("caps the value at 256 characters by default, before the regex runs", () => {
+    const wide = { name: "p", pattern: "[a-z]+", required: true };
+    expect(validateParamValue(wide, "a".repeat(256))).toBeNull();
+    expect(validateParamValue(wide, "a".repeat(257))).toContain("longer than 256");
+    expect(validateParamValue({ ...wide, maxLength: 600 }, "a".repeat(600))).toBeNull();
+  });
+
   it("checks length before the pattern runs", () => {
     expect(validateParamValue({ ...param, maxLength: 4 }, "abcde")).toContain("longer");
     expect(validateParamValue(param, "a".repeat(5000))).toContain("longer");
@@ -115,6 +131,62 @@ describe("parameter rules", () => {
     expect(validateParamValue({ ...param, pattern: ".*" }, "a\0")).toContain("control");
     expect(validateParamValue(param, "-a")).toContain('"-"');
     expect(validateParamValue({ ...param, allowLeadingDash: true }, "-a")).toBeNull();
+  });
+});
+
+describe("terminal and bidi injection in definitions", () => {
+  const payloads = {
+    csi: "\u001b[2J",
+    osc52: "\u001b]52;c;ZXZpbA==\u0007",
+    c1Csi: "\u009b2J",
+    c1Osc: "\u009d52;c;ZXZpbA==\u009c",
+    rlo: "gnp.\u202eexe",
+    isolate: "a\u2066b\u2069",
+    lineSep: "a\u2028b",
+    paraSep: "a\u2029b",
+  };
+
+  it("hasUnsafeTextChars flags every payload and passes plain text", () => {
+    for (const [name, value] of Object.entries(payloads)) {
+      expect(hasUnsafeTextChars(value), name).toBe(true);
+    }
+    expect(hasUnsafeTextChars("Run tests (unit) - ok")).toBe(false);
+  });
+
+  it("rejects the payloads in every definition string", () => {
+    for (const [name, bad] of Object.entries(payloads)) {
+      const cases: Record<string, unknown> = {
+        label: { ...definition, label: `x${bad}` },
+        description: { ...definition, description: `x${bad}` },
+        projectTag: { ...definition, projectTag: `x${bad}` },
+        args: { ...definition, argsTemplate: ["test", `a${bad}`] },
+        cwd: { ...definition, cwd: `/home/dev/${bad}` },
+        executable: { ...definition, executable: `bun${bad}` },
+        slug: { ...definition, slug: `run${bad}` },
+        pattern: {
+          ...definition,
+          paramsSchema: [{ name: "suite", pattern: `[a-z]${bad}`, required: true }],
+        },
+        default: {
+          ...definition,
+          paramsSchema: [
+            { name: "suite", pattern: ".{0,8}", required: false, defaultValue: `a${bad}` },
+          ],
+        },
+        preset: { ...definition, presets: [{ name: `p${bad}`, params: {} }] },
+      };
+      for (const [field, candidate] of Object.entries(cases)) {
+        expect(ActionDefinitionSchema.safeParse(candidate).success, `${field} ${name}`).toBe(false);
+      }
+    }
+  });
+
+  it("refuses the payloads as parameter values and paths", () => {
+    const loose = { name: "p", pattern: ".{0,64}", required: true };
+    for (const [name, bad] of Object.entries(payloads)) {
+      expect(validateParamValue(loose, bad), name).toContain("control");
+      expect(normalizeAbsolutePath(`/a/${bad}`), name).toBeNull();
+    }
   });
 });
 

@@ -23,10 +23,17 @@ export function newBackend() {
 }
 export type Backend = ReturnType<typeof newBackend>;
 
+/** Lets a test play a hostile control plane: rewrites what a query returns. */
+export type ResultTap = (result: unknown) => unknown;
+
 /** Adapts convex-test to the CLI's `ConvexLike`; same shape as `ConvexHttpClient`. */
-export function backendClient(t: Backend): ConvexLike {
+export function backendClient(t: Backend, tap?: () => ResultTap | undefined): ConvexLike {
   return {
-    query: (ref, args) => t.query(ref as never, args as never),
+    query: async (ref, args) => {
+      const result = await t.query(ref as never, args as never);
+      const rewrite = tap?.();
+      return (rewrite === undefined ? result : rewrite(result)) as never;
+    },
     mutation: (ref, args) => t.mutation(ref as never, args as never),
   };
 }
@@ -76,6 +83,8 @@ export class TestDevice {
   shutdown: AbortSignal | undefined;
   /** Short intervals for `dev-mesh up`; real timers are used. */
   daemonTuning: Partial<DaemonTuning> | undefined;
+  /** When set, every query result is passed through it (a hostile control plane). */
+  tap: ResultTap | undefined;
   /** What `platform.cwd()` returns. */
   cwd = "/work/project";
 
@@ -102,7 +111,7 @@ export class TestDevice {
       env: { HOME: this.home },
       home: this.home,
       io: this.io,
-      connect: () => backendClient(this.t),
+      connect: () => backendClient(this.t, () => this.tap),
       sleep: tick,
       pollIntervalMs: 0,
       ...(this.shutdown !== undefined ? { shutdown: this.shutdown } : {}),

@@ -1,5 +1,6 @@
 import { canonicalJson, sha256Hex } from "@dev-mesh/crypto";
 import {
+  neutralizeUnsafeText,
   normalizeAbsolutePath,
   substitutePlaceholders,
   validateActionSpec,
@@ -78,7 +79,8 @@ export function resolveActionArgv(
   }
   const declared = new Set(def.paramsSchema.map((param) => param.name));
   for (const key of Object.keys(params)) {
-    if (!declared.has(key)) return invalid(`Unknown parameter "${key}".`);
+    if (!declared.has(key))
+      return invalid(`Unknown parameter "${neutralizeUnsafeText(key).slice(0, 64)}".`);
   }
 
   const values = new Map<string, string>();

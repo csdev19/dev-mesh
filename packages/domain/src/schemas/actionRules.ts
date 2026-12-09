@@ -24,12 +24,47 @@ export const MAX_ACTION_PRESETS = 32;
 export const MAX_ACTION_PARAM_VALUE_LENGTH = 1024;
 export const MAX_ACTION_PARAM_PATTERN_LENGTH = 256;
 export const MAX_ACTION_PATH_LENGTH = 1024;
+/** Polynomial-backtracking cap: more unbounded quantifiers than this is refused. */
+export const MAX_UNBOUNDED_QUANTIFIERS = 2;
+/** A value is capped to this length before its pattern runs when `maxLength` is unset. */
+export const DEFAULT_ACTION_PARAM_VALUE_LENGTH = 256;
 export const DEFAULT_ACTION_TIMEOUT_MS = 120_000;
 export const MAX_ACTION_TIMEOUT_MS = 3_600_000;
 
-/** C0 controls (`\0`, `\n`, `\r`, tab...), DEL, C1 controls, and Unicode line breaks. */
-// oxlint-disable-next-line no-control-regex
-const FORBIDDEN_VALUE_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+/**
+ * C0 controls (`\0`, `\n`, `\r`, tab...), DEL, C1 controls (incl. U+009B CSI and
+ * U+009D OSC), Unicode line breaks, and bidirectional formatting controls
+ * (U+200E/F, U+061C, U+202A-202E, U+2066-2069) that reorder how text is shown.
+ */
+const FORBIDDEN_VALUE_CHARS =
+  // oxlint-disable-next-line no-control-regex
+  /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
+
+/**
+ * True when `text` holds a control, line-break or bidi character. Every
+ * human-facing or terminal-facing string of a definition (labels, slugs,
+ * templates, patterns, defaults, cwd) must pass this: the control plane is
+ * untrusted, and these strings reach terminals before any signature check.
+ */
+export function hasUnsafeTextChars(text: string): boolean {
+  return FORBIDDEN_VALUE_CHARS.test(text);
+}
+
+const FORBIDDEN_NO_LAYOUT_CHARS =
+  // oxlint-disable-next-line no-control-regex
+  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
+
+/**
+ * Replaces every control, line-break and bidi character by a visible
+ * `\u{hex}` escape (never drops one). With `keepLayout`, newline and tab stay,
+ * for multi-line text. Use it before an untrusted string enters a message.
+ */
+export function neutralizeUnsafeText(text: string, keepLayout = false): string {
+  const pattern = keepLayout
+    ? FORBIDDEN_NO_LAYOUT_CHARS
+    : new RegExp(FORBIDDEN_VALUE_CHARS.source, "g");
+  return text.replace(pattern, (char) => `\\u{${(char.codePointAt(0) ?? 0).toString(16)}}`);
+}
 
 /** Minimal structural shape the rules need; satisfied by `ActionParam`. */
 export interface ActionParamRule {
@@ -63,13 +98,16 @@ function hasMalformedPlaceholder(element: string): boolean {
 /**
  * Conservative ReDoS guard for a parameter pattern. Rejects back-references,
  * look-around and quantified groups whose body holds an alternation, a
- * quantifier or another group (`(a+)+`, `(a|aa)*`, `((a))+`). Plain classes,
- * literals and simple quantified groups such as `(ab)+` stay allowed.
+ * quantifier or another group (`(a+)+`, `(a|aa)*`, `((a))+`), and patterns with
+ * more than {@link MAX_UNBOUNDED_QUANTIFIERS} unbounded quantifiers (`*`, `+`,
+ * `{n,}`): `[a-z]*[a-z]*[a-z]*[a-z]*!` backtracks polynomially on long input.
+ * Plain classes, literals and simple quantified groups such as `(ab)+` stay allowed.
  */
 export function isPatternSafe(pattern: string): boolean {
   if (/\\[1-9]|\\k</.test(pattern)) return false;
   const complexStack: boolean[] = [];
   let inClass = false;
+  let unbounded = 0;
   for (let i = 0; i < pattern.length; i += 1) {
     const char = pattern.charAt(i);
     if (char === "\\") {
@@ -95,9 +133,15 @@ export function isPatternSafe(pattern: string): boolean {
       if (complex && (next === "+" || next === "*" || next === "{")) return false;
     } else if (char === "|" || char === "+" || char === "*" || char === "{") {
       if (complexStack.length > 0) complexStack[complexStack.length - 1] = true;
+      if (char === "+" || char === "*") {
+        // `a+?` and `a*?` are one quantifier; the lazy marker is not a second.
+        unbounded += 1;
+      } else if (char === "{" && /^\{\d+,\}/.test(pattern.slice(i))) {
+        unbounded += 1;
+      }
     }
   }
-  return complexStack.length === 0 && !inClass;
+  return complexStack.length === 0 && !inClass && unbounded <= MAX_UNBOUNDED_QUANTIFIERS;
 }
 
 /**
@@ -107,6 +151,7 @@ export function isPatternSafe(pattern: string): boolean {
  */
 export function compileParamPattern(pattern: string): RegExp | null {
   if (pattern.length === 0 || pattern.length > MAX_ACTION_PARAM_PATTERN_LENGTH) return null;
+  if (hasUnsafeTextChars(pattern)) return null;
   if (!isPatternSafe(pattern)) return null;
   try {
     new RegExp(pattern);
@@ -121,21 +166,22 @@ export function compileParamPattern(pattern: string): RegExp | null {
  * Order matters: length first, so a huge value never reaches the regex engine.
  */
 export function validateParamValue(param: ActionParamRule, value: unknown): string | null {
-  if (typeof value !== "string") return `Parameter "${param.name}" must be a string.`;
+  const name = neutralizeUnsafeText(param.name);
+  if (typeof value !== "string") return `Parameter "${name}" must be a string.`;
   const limit = Math.min(
-    param.maxLength ?? MAX_ACTION_PARAM_VALUE_LENGTH,
+    param.maxLength ?? DEFAULT_ACTION_PARAM_VALUE_LENGTH,
     MAX_ACTION_PARAM_VALUE_LENGTH,
   );
-  if (value.length > limit) return `Parameter "${param.name}" is longer than ${limit} characters.`;
+  if (value.length > limit) return `Parameter "${name}" is longer than ${limit} characters.`;
   if (FORBIDDEN_VALUE_CHARS.test(value)) {
-    return `Parameter "${param.name}" contains a control character.`;
+    return `Parameter "${name}" contains a control character.`;
   }
   if (value.startsWith("-") && param.allowLeadingDash !== true) {
-    return `Parameter "${param.name}" must not start with "-".`;
+    return `Parameter "${name}" must not start with "-".`;
   }
   const regex = compileParamPattern(param.pattern);
-  if (regex === null) return `Parameter "${param.name}" declares an unusable pattern.`;
-  if (!regex.test(value)) return `Parameter "${param.name}" does not match its pattern.`;
+  if (regex === null) return `Parameter "${name}" declares an unusable pattern.`;
+  if (!regex.test(value)) return `Parameter "${name}" does not match its pattern.`;
   return null;
 }
 
@@ -205,16 +251,17 @@ export function validateActionSpec(spec: ActionSpecRule): string[] {
   }
   const declared = new Map<string, ActionParamRule>();
   for (const param of spec.paramsSchema) {
+    const shown = neutralizeUnsafeText(param.name);
     if (!ACTION_PARAM_NAME_PATTERN.test(param.name)) {
-      problems.push(`parameter name "${param.name}" is invalid.`);
+      problems.push(`parameter name "${shown}" is invalid.`);
     }
-    if (declared.has(param.name)) problems.push(`parameter "${param.name}" is declared twice.`);
+    if (declared.has(param.name)) problems.push(`parameter "${shown}" is declared twice.`);
     declared.set(param.name, param);
     if (compileParamPattern(param.pattern) === null) {
-      problems.push(`parameter "${param.name}" has an unusable or unsafe pattern.`);
+      problems.push(`parameter "${shown}" has an unusable or unsafe pattern.`);
     }
     if (!param.required && param.defaultValue === undefined) {
-      problems.push(`optional parameter "${param.name}" needs a defaultValue.`);
+      problems.push(`optional parameter "${shown}" needs a defaultValue.`);
     }
     if (param.defaultValue !== undefined) {
       const issue = validateParamValue(param, param.defaultValue);
@@ -222,7 +269,9 @@ export function validateActionSpec(spec: ActionSpecRule): string[] {
     }
   }
   spec.argsTemplate.forEach((element, index) => {
-    if (element.includes("\0")) problems.push(`argsTemplate[${index}] contains a null byte.`);
+    if (hasUnsafeTextChars(element)) {
+      problems.push(`argsTemplate[${index}] contains a control or bidi character.`);
+    }
     if (hasMalformedPlaceholder(element)) {
       problems.push(`argsTemplate[${index}] has a malformed placeholder.`);
     }

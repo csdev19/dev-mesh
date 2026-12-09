@@ -16,6 +16,7 @@ import type { ActionRun, Device, LocalCredentials } from "@dev-mesh/domain/schem
 import { startExecution, type ExecuteInput, type RunningExecution } from "./executor";
 import type { InflightStore, StoredCompletion } from "./inflight";
 import { OwnerKeyCache } from "./ownerKeys";
+import { sanitizeInline, sanitizingLogger } from "../sanitize";
 import type { ActionsStore, PolicyStore } from "../storage/policy";
 import type { TrustCacheStore } from "../storage/trustCache";
 
@@ -59,7 +60,7 @@ export function describeParams(params: Readonly<Record<string, unknown>>): strin
     const value = typeof raw === "string" ? raw : "";
     const hidden =
       SECRET_NAME.test(name) || scanSecrets(`${name}=${value}`).hasSecret || value.length > 80;
-    return `${name.slice(0, 64)}=${hidden ? "[redacted]" : JSON.stringify(value)}`;
+    return `${sanitizeInline(name.slice(0, 64))}=${hidden ? "[redacted]" : sanitizeInline(JSON.stringify(value))}`;
   });
   return parts.length === 0 ? "(no params)" : parts.join(" ");
 }
@@ -82,6 +83,7 @@ function readString(row: unknown, key: string): string | null {
  * free slot stays queued and is looked at again when a slot frees.
  */
 export class ActionRunner {
+  private readonly log: RunnerLogger;
   private readonly nonces: NonceCache;
   private readonly owners: OwnerKeyCache;
   private readonly now: () => number;
@@ -97,6 +99,8 @@ export class ActionRunner {
   private lastRows: readonly unknown[] = [];
 
   constructor(private readonly deps: ActionRunnerDeps) {
+    // Every line may carry control-plane text (ids, names, params): neutralise at the sink.
+    this.log = sanitizingLogger(deps.log);
     this.nonces = deps.nonces ?? createNonceCache();
     this.owners = new OwnerKeyCache(deps.trust, deps.plane);
     this.now = deps.now ?? Date.now;
@@ -160,7 +164,7 @@ export class ActionRunner {
           now,
         );
         this.deps.inflight.complete(record.runId, completion);
-        this.deps.log.warn(
+        this.log.warn(
           `run ${record.runId}: recovered after a restart, reporting ${completion.status}`,
         );
       }
@@ -181,14 +185,14 @@ export class ActionRunner {
     for (const row of rows) {
       const runId = readString(row, "runId");
       if (runId === null) {
-        this.deps.log.warn("Ignoring a queued row without a usable runId.");
+        this.log.warn("Ignoring a queued row without a usable runId.");
         continue;
       }
       if (this.handled.has(runId) || this.executions.has(runId)) continue;
       try {
         await this.consider(runId, row);
       } catch (error) {
-        this.deps.log.warn(
+        this.log.warn(
           `run ${runId}: internal error, left queued (${error instanceof Error ? error.message : "unknown"})`,
         );
       }
@@ -200,7 +204,7 @@ export class ActionRunner {
     const auth = await authOf(credentials);
     await this.owners.refresh(auth, credentials);
     const { policy, problem } = await this.deps.policy.load();
-    if (problem !== undefined) this.deps.log.warn(`policy: ${problem} Using the closed default.`);
+    if (problem !== undefined) this.log.warn(`policy: ${problem} Using the closed default.`);
 
     const actionId = readString(row, "actionId");
     const local = actionId === null ? null : await this.deps.actions.approvedByActionId(actionId);
@@ -222,12 +226,12 @@ export class ActionRunner {
       if (verdict.retryable) {
         if (!this.deferredLogged.has(runId)) {
           this.deferredLogged.add(runId);
-          this.deps.log.info(`run ${runId}: waiting for a free slot (${this.active} active)`);
+          this.log.info(`run ${runId}: waiting for a free slot (${this.active} active)`);
         }
         return;
       }
       const params = rowParams(row);
-      this.deps.log.warn(
+      this.log.warn(
         `REJECTED run ${runId}: ${verdict.reason}: ${verdict.message} ${describeParams(params)}`,
       );
       const done = await this.complete(auth, {
@@ -249,10 +253,10 @@ export class ActionRunner {
       const result = await this.deps.plane.claimRun(auth, { runId });
       claimed = result.error === null;
       if (result.error) {
-        this.deps.log.warn(`run ${runId}: claim failed (${result.error.code}); not executed`);
+        this.log.warn(`run ${runId}: claim failed (${result.error.code}); not executed`);
       }
     } catch {
-      this.deps.log.warn(`run ${runId}: claim failed (network); not executed`);
+      this.log.warn(`run ${runId}: claim failed (network); not executed`);
     }
     if (!claimed) {
       this.active -= 1;
@@ -268,7 +272,7 @@ export class ActionRunner {
       startedAt,
       deadlineAt: startedAt + timeoutMs + killGraceMs + KILL_MARGIN_MS,
     });
-    this.deps.log.info(
+    this.log.info(
       `run ${runId}: executing ${command.executable} (${command.argv.length} args) ${describeParams(run.params)}`,
     );
 
@@ -298,7 +302,7 @@ export class ActionRunner {
       let completion: StoredCompletion;
       switch (outcome.kind) {
         case "cwd_rejected":
-          this.deps.log.warn(`REJECTED run ${runId}: CWD_NOT_ALLOWED: ${outcome.message}`);
+          this.log.warn(`REJECTED run ${runId}: CWD_NOT_ALLOWED: ${outcome.message}`);
           completion = {
             status: "rejected",
             rejectionReason: "CWD_NOT_ALLOWED",
@@ -342,7 +346,7 @@ export class ActionRunner {
       await this.report(runId, completion);
     } catch (error) {
       // Leave the marker: the next start reports this run.
-      this.deps.log.warn(
+      this.log.warn(
         `run ${runId}: could not finish cleanly (${error instanceof Error ? error.message : "unknown"})`,
       );
     } finally {
@@ -375,7 +379,7 @@ export class ActionRunner {
       text,
     });
     if (sealed.error) {
-      this.deps.log.warn(`run ${runId}: output not sent (${sealed.error.message})`);
+      this.log.warn(`run ${runId}: output not sent (${sealed.error.message})`);
       return completion;
     }
     return { ...completion, ...sealed.data };
@@ -387,7 +391,7 @@ export class ActionRunner {
     const auth = await authOf(credentials);
     if (await this.complete(auth, { runId, ...completion })) {
       this.deps.inflight.remove(runId);
-      this.deps.log.info(`run ${runId}: ${completion.status}`);
+      this.log.info(`run ${runId}: ${completion.status}`);
     }
   }
 
@@ -412,13 +416,13 @@ export class ActionRunner {
       if (result.error === null) return true;
       const code = result.error.code as string;
       if (code === "CONFLICT" || code === "UNAUTHORIZED" || code === "INVALID_ARGUMENT") {
-        this.deps.log.warn(`run ${input.runId}: completion refused (${code}); dropping it`);
+        this.log.warn(`run ${input.runId}: completion refused (${code}); dropping it`);
         return true;
       }
-      this.deps.log.warn(`run ${input.runId}: completion failed (${code}); will retry`);
+      this.log.warn(`run ${input.runId}: completion failed (${code}); will retry`);
       return false;
     } catch {
-      this.deps.log.warn(`run ${input.runId}: completion failed (network); will retry`);
+      this.log.warn(`run ${input.runId}: completion failed (network); will retry`);
       return false;
     }
   }

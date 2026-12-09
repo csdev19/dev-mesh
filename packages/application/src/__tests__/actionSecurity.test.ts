@@ -171,6 +171,15 @@ describe("resolveActionArgv", () => {
     ).toContain("Unknown");
   });
 
+  it("never echoes a control, C1 or bidi character from an unknown parameter name", () => {
+    for (const key of ["\u001b]52;c;ZXZpbA==\u0007", "\u009b2J", "x\u202egnp"]) {
+      const message = resolveActionArgv(SPEC, { suite: "a", [key]: "b" }).error?.message ?? "";
+      // oxlint-disable-next-line no-control-regex
+      expect(message).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e]/);
+      expect(message).toContain("\\u{");
+    }
+  });
+
   it("anchors the pattern: a partial match is not enough", () => {
     expect(resolveActionArgv(SPEC, { suite: "ok", timeout: "12 34" }).error).not.toBeNull();
     expect(resolveActionArgv(SPEC, { suite: "ok", timeout: "123456" }).error).not.toBeNull();

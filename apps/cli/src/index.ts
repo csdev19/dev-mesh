@@ -20,6 +20,7 @@ import { syncKeyCommand } from "./commands/syncKey";
 import { upCommand } from "./commands/up";
 import { detectHostProfile, type CliContext, type CliIo } from "./context";
 import { createPlatformServices } from "./platform";
+import { sanitizeForTerminal } from "./sanitize";
 import { connectConvexHttp, connectConvexLive } from "./transport/convexClient";
 
 export interface CliCommandSpec {
@@ -135,8 +136,25 @@ export function formatHelp(): string {
   ].join("\n");
 }
 
+/**
+ * Last line of defence: nothing a command prints reaches the terminal with a
+ * control, escape or bidi character in it, whichever remote string put it
+ * there. Dangerous characters are shown as visible `\u{hex}` escapes.
+ */
+export function withSafeIo(ctx: CliContext): CliContext {
+  return {
+    ...ctx,
+    io: {
+      out: (line) => ctx.io.out(sanitizeForTerminal(line)),
+      err: (line) => ctx.io.err(sanitizeForTerminal(line)),
+      prompt: (question) => ctx.io.prompt(sanitizeForTerminal(question)),
+    },
+  };
+}
+
 /** Parses `argv`, runs the command and returns the process exit code. Never throws. */
-export async function runCli(argv: readonly string[], ctx: CliContext): Promise<number> {
+export async function runCli(argv: readonly string[], rawCtx: CliContext): Promise<number> {
+  const ctx = withSafeIo(rawCtx);
   const parsed = parseArgs(argv);
   if (parsed.error !== null) {
     ctx.io.err(`error: ${parsed.error}`);

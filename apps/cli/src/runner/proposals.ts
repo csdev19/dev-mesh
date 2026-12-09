@@ -6,6 +6,7 @@ import {
 import type { DeviceAuth, IActionPort } from "@dev-mesh/domain/repositories";
 import type { ActionRecord, LocalCredentials } from "@dev-mesh/domain/schemas";
 import type { ActionsStore, PolicyStore } from "../storage/policy";
+import { sanitizingLogger } from "../sanitize";
 import type { RunnerLogger } from "./actionRunner";
 
 export interface ProposalSyncDeps {
@@ -32,8 +33,11 @@ export interface ProposalSyncDeps {
  */
 export class ProposalSync {
   private readonly announced = new Set<string>();
+  private readonly log: RunnerLogger;
 
-  constructor(private readonly deps: ProposalSyncDeps) {}
+  constructor(private readonly deps: ProposalSyncDeps) {
+    this.log = sanitizingLogger(deps.log);
+  }
 
   async run(): Promise<void> {
     const credentials = await this.deps.credentials();
@@ -116,7 +120,7 @@ export class ProposalSync {
         versionHash: decision.versionHash,
         status: "approved",
       });
-      this.deps.log.info(
+      this.log.info(
         `action "${row.slug}": applied an owner-signed edit (trustOwners), now ${decision.versionHash.slice(0, 12)}${set.error ? " (could not tell the control plane yet)" : ""}`,
       );
       return;
@@ -126,11 +130,11 @@ export class ProposalSync {
     if (this.announced.has(key)) return;
     this.announced.add(key);
     if (decision.decision === "pending_approval") {
-      this.deps.log.warn(
+      this.log.warn(
         `action "${row.slug}" was edited remotely and is waiting for approval on this machine: run \`dev-mesh approve ${row.id}\``,
       );
     } else if (decision.decision === "reject") {
-      this.deps.log.warn(
+      this.log.warn(
         `action "${row.slug}": the remote definition is corrupt (${decision.reason}); ignoring it`,
       );
     }

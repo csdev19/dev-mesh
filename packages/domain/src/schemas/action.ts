@@ -9,6 +9,7 @@ import {
   MAX_ACTION_PATH_LENGTH,
   MAX_ACTION_PRESETS,
   MAX_ACTION_TIMEOUT_MS,
+  hasUnsafeTextChars,
   isRootPath,
   normalizeAbsolutePath,
   validateActionSpec,
@@ -40,6 +41,13 @@ export const ActionRunIdSchema = z.string().regex(/^[A-Za-z0-9_-]{16,64}$/);
 /** Anti-replay nonce: at least 16 random bytes as base64url (22 chars). */
 export const ActionRunNonceSchema = z.string().regex(/^[A-Za-z0-9_-]{22,64}$/);
 const EpochMsSchema = z.number().int().nonnegative();
+
+/**
+ * Display text that reaches terminals and UIs from an untrusted control plane:
+ * no control, line-break or bidi characters (terminal escape and RLO injection).
+ */
+const SafeTextMessage = "must not contain control, line-break or bidirectional characters.";
+const refineSafeText = (value: string): boolean => !hasUnsafeTextChars(value);
 
 export const ActionParamNameSchema = z.string().regex(ACTION_PARAM_NAME_PATTERN);
 
@@ -81,16 +89,16 @@ export type ActionSpec = z.infer<typeof ActionSpecSchema>;
 
 /** A named set of parameter values: Tier 1, editable by owners without re-approval. */
 export const ActionPresetSchema = z.object({
-  name: z.string().trim().min(1).max(64),
+  name: z.string().trim().min(1).max(64).refine(refineSafeText, SafeTextMessage),
   params: z.record(ActionParamNameSchema, z.string().max(MAX_ACTION_PARAM_VALUE_LENGTH)),
 });
 export type ActionPreset = z.infer<typeof ActionPresetSchema>;
 
 const ActionDefinitionBaseSchema = ActionSpecBaseSchema.extend({
   slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
-  label: z.string().trim().min(1).max(80),
-  description: z.string().max(500).optional(),
-  projectTag: z.string().min(1).max(64).optional(),
+  label: z.string().trim().min(1).max(80).refine(refineSafeText, SafeTextMessage),
+  description: z.string().max(500).refine(refineSafeText, SafeTextMessage).optional(),
+  projectTag: z.string().min(1).max(64).refine(refineSafeText, SafeTextMessage).optional(),
   /** Not covered by `versionHash`: changing a preset never needs approval. */
   presets: z.array(ActionPresetSchema).max(MAX_ACTION_PRESETS).default([]),
 });
