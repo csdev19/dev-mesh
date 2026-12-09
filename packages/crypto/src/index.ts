@@ -3,30 +3,38 @@
  */
 export const CRYPTO_PROTOCOL_VERSION = 1 as const;
 
-/**
- * Role a device cryptographic keypair serves within a Dev Mesh.
- */
-export type DeviceKeyRole = "identity" | "signing" | "key-exchange";
-
-/**
- * Signed control-plane or peer-to-peer message envelope.
- */
-export interface SignedEnvelope<TPayload = unknown> {
-  readonly version: typeof CRYPTO_PROTOCOL_VERSION;
-  readonly keyId: string;
-  readonly role: DeviceKeyRole;
-  readonly payload: TPayload;
-  readonly signature: string;
-  readonly issuedAt: number;
-}
-
-/**
- * End-to-end encrypted payload wrapper for mesh relay messages.
- */
-export interface EncryptedPayload {
-  readonly version: typeof CRYPTO_PROTOCOL_VERSION;
-  readonly senderKeyId: string;
-  readonly recipientKeyId: string;
-  readonly nonce: string;
-  readonly ciphertext: string;
-}
+export type { CryptoError, CryptoErrorCode, CryptoResult } from "./errors";
+export {
+  base64urlDecode,
+  base64urlEncode,
+  canonicalJson,
+  generatePairingCode,
+  normalizePairingCode,
+  tryBase64urlDecode,
+} from "./encoding";
+export {
+  deriveSasCode,
+  deriveWorkspaceHash,
+  generateDeviceToken,
+  hashPairingCode,
+  hashToken,
+  sha256Hex,
+} from "./hash";
+export {
+  buildRecordAad,
+  decryptPayload,
+  decryptPayloadText,
+  encryptPayload,
+  generateWorkspaceKey,
+} from "./symmetric";
+export type { EncryptedBlob, RecordAadInput } from "./symmetric";
+export { generateSigningKeypair, signCanonical, verifyCanonical } from "./signing";
+export type { KeypairStrings } from "./signing";
+export {
+  generateExchangeKeypair,
+  openPayload,
+  openWorkspaceKey,
+  sealPayload,
+  sealWorkspaceKey,
+} from "./sealedBox";
+export type { SealedBox } from "./sealedBox";
