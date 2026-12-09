@@ -3,6 +3,8 @@ import { homedir } from "node:os";
 import { createInterface } from "node:readline/promises";
 import { CRYPTO_PROTOCOL_VERSION } from "@dev-mesh/crypto";
 import { parseArgs } from "./args";
+import { actionsCommand } from "./commands/actions";
+import { approveCommand } from "./commands/approve";
 import { devicesCommand } from "./commands/devices";
 import { EXIT_FAILURE, EXIT_OK, EXIT_USAGE } from "./commands/common";
 import { clipCommand } from "./commands/clip";
@@ -11,12 +13,14 @@ import { inboxCommand } from "./commands/inbox";
 import { joinCommand } from "./commands/join";
 import { pairCommand } from "./commands/pair";
 import { revokeCommand } from "./commands/revoke";
+import { runCommand } from "./commands/run";
 import { rotateKeyCommand } from "./commands/rotateKey";
 import { statusCommand } from "./commands/status";
 import { syncKeyCommand } from "./commands/syncKey";
+import { upCommand } from "./commands/up";
 import { detectHostProfile, type CliContext, type CliIo } from "./context";
 import { createPlatformServices } from "./platform";
-import { connectConvexHttp } from "./transport/convexClient";
+import { connectConvexHttp, connectConvexLive } from "./transport/convexClient";
 
 export interface CliCommandSpec {
   readonly name: string;
@@ -24,7 +28,7 @@ export interface CliCommandSpec {
   readonly description: string;
 }
 
-/** Stage 1 and 2 commands. `up` and `run` arrive with Stage 3. */
+/** Every command the CLI understands, in help order. */
 export const CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     name: "init",
@@ -66,7 +70,31 @@ export const CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     name: "status",
     usage: "status",
-    description: "Show which devices are online and their last telemetry",
+    description: "Show which devices are online, their last telemetry and the recent action runs",
+  },
+  {
+    name: "up",
+    usage: "up",
+    description:
+      "Run the daemon: presence, telemetry and the queue of signed action runs for this device",
+  },
+  {
+    name: "actions",
+    usage:
+      "actions sync [--force] | add <slug> --exe <path> [--arg=<t> ...] ... | list | rm <slug> | policy",
+    description:
+      "Manage the actions approved on this machine, publish them (sync) and set the host policy",
+  },
+  {
+    name: "approve",
+    usage: "approve [<actionId|slug>]",
+    description: "Review remote edits of this machine's actions (diff) and approve them",
+  },
+  {
+    name: "run",
+    usage: "run <device> <slug> [--param k=v ...] [--wait]",
+    description:
+      "Trigger an approved action on another device (owner only); --wait shows the output",
   },
 ] as const;
 
@@ -86,6 +114,10 @@ const HANDLERS: Readonly<Record<string, Command>> = {
   clip: clipCommand,
   inbox: inboxCommand,
   status: statusCommand,
+  up: upCommand,
+  actions: actionsCommand,
+  approve: approveCommand,
+  run: runCommand,
 };
 
 /** Render usage and command summary text for the Dev Mesh CLI. */
@@ -153,6 +185,7 @@ export function createContext(env: Readonly<Record<string, string | undefined>>)
     home: env.HOME && env.HOME.length > 0 ? env.HOME : homedir(),
     io: terminalIo(),
     connect: connectConvexHttp,
+    connectLive: connectConvexLive,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     pollIntervalMs: 1000,
     now: () => Date.now(),
