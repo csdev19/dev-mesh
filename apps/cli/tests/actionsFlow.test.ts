@@ -244,6 +244,11 @@ describe("what the runner refuses", () => {
     expect(await owner.run("run", "pixel-laptop", "count", "--wait"), owner.output).toBe(0);
     const legit = await onlyRun();
     expect(executions()).toBe(1);
+    // The nonce is on disk, so a restart plus a clock step cannot replay the run.
+    const state = JSON.parse(
+      readFileSync(join(runner.home, ".dev-mesh", "runner-state.json"), "utf8"),
+    ) as { nonces: Record<string, number> };
+    expect(Object.keys(state.nonces)).toHaveLength(1);
 
     // A hostile control plane puts the finished run back in the queue.
     const requeue = () =>

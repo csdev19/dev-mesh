@@ -108,8 +108,8 @@ export async function upCommand(args: ParsedArgs, ctx: CliContext): Promise<numb
   const policy = new PolicyStore(ctx.home);
   const actions = new ActionsStore(ctx.home, ctx.now);
   const trust = trustStore(ctx);
-  const inflight = await InflightStore.open(ctx.home);
   const startedAtMs = ctx.now();
+  const inflight = await InflightStore.open(ctx.home, startedAtMs);
   const runner = new ActionRunner({
     plane,
     loadCredentials: async () => {
@@ -121,6 +121,7 @@ export async function upCommand(args: ParsedArgs, ctx: CliContext): Promise<numb
     actions,
     trust,
     inflight,
+    nonces: inflight.nonceCache(),
     env: ctx.env,
     log,
     now: ctx.now,
