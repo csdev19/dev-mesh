@@ -100,7 +100,17 @@ export async function initWorkspace(
   if (!credentials.success) return invalid(`Invalid credentials: ${credentials.error.message}`);
 
   const saved = await deps.credentials.save(credentials.data);
-  if (saved.error) return fail(saved.error);
+  if (saved.error) {
+    // The workspace already exists server-side and the id is only known after creation,
+    // so the order cannot be swapped. Say so instead of leaving a silent orphan.
+    return fail({
+      ...saved.error,
+      message:
+        `The workspace was created on the control plane, but its credentials could not be saved ` +
+        `(${saved.error.message}). The workspace ${created.data.workspace.id} is orphaned: ` +
+        `fix the local problem and run init again with a new workspace.`,
+    });
+  }
 
   return ok({
     workspaceId: credentials.data.workspaceId,

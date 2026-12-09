@@ -11,6 +11,28 @@ export const Sha256HexSchema = z
   .string()
   .regex(/^[0-9a-f]{64}$/, "Expected 64 lowercase hex chars");
 
+const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["localhost", "127.0.0.1"]);
+
+/**
+ * True for an `https` URL, or an `http` URL that targets this machine
+ * (`localhost` / `127.0.0.1`, e.g. `convex dev`). Every other `http` URL is
+ * refused: the CLI sends bearer-token hashes and sealed bundles to this URL.
+ */
+export function isAllowedConvexUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    if (url.protocol === "https:") return true;
+    return url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** A Convex deployment URL: `https`, or `http` only for localhost / 127.0.0.1. */
+export const ConvexUrlSchema = z
+  .url({ protocol: /^https?$/ })
+  .refine(isAllowedConvexUrl, "Convex URL must use https (http is allowed only for localhost)");
+
 /** Authorization tier of a device (ADR 0007, ADR 0009). */
 export const DeviceRoleSchema = z.enum(["owner", "runner", "guest"]);
 export type DeviceRole = z.infer<typeof DeviceRoleSchema>;
@@ -60,7 +82,7 @@ export type CreateDeviceInput = z.infer<typeof CreateDeviceInputSchema>;
 
 /** Contents of the local `~/.dev-mesh/credentials.json` (never sent to Convex). */
 export const LocalCredentialsSchema = z.object({
-  convexUrl: z.url({ protocol: /^https?$/ }),
+  convexUrl: ConvexUrlSchema,
   workspaceId: z.string().min(1),
   deviceId: z.string().min(1),
   role: DeviceRoleSchema,

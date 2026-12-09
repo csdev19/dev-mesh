@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MeshFailure } from "../convex/lib/errors";
-import { isSha256Hex, requireSasCode, validateDeviceInfo } from "../convex/lib/validation";
+import { isSha256Hex, validateDeviceInfo } from "../convex/lib/validation";
 
 const info = { name: " box ", capabilities: ["gpu"], signPublicKey: "abc_-123" };
 
@@ -21,11 +21,5 @@ describe("validation", () => {
       { ...info, capabilities: Array.from({ length: 17 }, () => "gpu") },
     ];
     for (const value of bad) expect(() => validateDeviceInfo(value)).toThrow(MeshFailure);
-  });
-
-  it("requires a 4-digit SAS", () => {
-    expect(() => requireSasCode("0123")).not.toThrow();
-    expect(() => requireSasCode("123")).toThrow(MeshFailure);
-    expect(() => requireSasCode("12a4")).toThrow(MeshFailure);
   });
 });

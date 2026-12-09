@@ -20,13 +20,7 @@ import {
   shouldExpire,
 } from "./lib/pairingRules";
 import { rateLimiter } from "./lib/rateLimits";
-import {
-  isSha256Hex,
-  requireSasCode,
-  requireSealed,
-  requireSha256Hex,
-  validateDeviceInfo,
-} from "./lib/validation";
+import { isSha256Hex, requireSealed, requireSha256Hex, validateDeviceInfo } from "./lib/validation";
 import {
   deviceInfoFields,
   pairingStatusValidator,
@@ -153,15 +147,18 @@ export const submitRequest = mutation({
     device: v.object({
       ...deviceInfoFields,
       exchangePublicKey: v.string(),
-      sasCode: v.string(),
     }),
   },
-  returns: resultOf(v.object({ sessionId: v.string() })),
+  returns: resultOf(
+    v.object({
+      sessionId: v.string(),
+      owner: v.object({ deviceId: v.string(), name: v.string(), signPublicKey: v.string() }),
+    }),
+  ),
   handler: async (ctx, args) => {
     let device;
     try {
       requireSha256Hex(args.codeHash, "codeHash");
-      requireSasCode(args.device.sasCode);
       device = validateDeviceInfo(args.device);
     } catch (error) {
       if (error instanceof MeshFailure) return failure(error.error.code, error.error.message);
@@ -185,8 +182,20 @@ export const submitRequest = mutation({
     const decision = decideSubmit(session, now);
 
     if (decision.kind === "accept" && session !== null) {
+      // The owner identity comes from the device row that opened the session,
+      // never from the caller. It is untrusted by the joiner until the humans
+      // compare the SAS, which covers this name and key.
+      const owner = await ctx.db.get(session.createdByDeviceId);
+      if (owner === null || owner.revokedAt !== undefined) return failure("PAIRING_CLOSED");
       await ctx.db.patch(session._id, { status: "pending", pendingDevice: device });
-      return success({ sessionId: session._id as string });
+      return success({
+        sessionId: session._id as string,
+        owner: {
+          deviceId: owner._id as string,
+          name: owner.name,
+          signPublicKey: owner.signPublicKey,
+        },
+      });
     }
     if (decision.kind === "reject") {
       if (decision.wrongCode) await recordWrongCode(ctx, now);
@@ -205,7 +214,7 @@ const pendingViewValidator = v.object({
   pendingDevice: v.union(pendingDeviceValidator, v.null()),
 });
 
-/** Owner-only. The joining device (for SAS verification) of one of the workspace's sessions. */
+/** Owner-only. The joining device (the owner derives the SAS from it) of one of the workspace's sessions. */
 export const getPending = query({
   args: { workspaceId: v.string(), tokenHash: v.string(), sessionId: v.string() },
   returns: resultOf(pendingViewValidator),
@@ -255,10 +264,9 @@ export const approve = mutation({
         throw new MeshFailure("CONFLICT", "This device token is already in use.");
       }
 
-      const { sasCode: _sasCode, ...info } = session.pendingDevice;
       const deviceId = await ctx.db.insert("devices", {
         workspaceId: workspace._id,
-        ...info,
+        ...session.pendingDevice,
         role: args.assignedRole,
         tokenHash: args.issuedTokenHash,
         keyVersion: workspace.keyVersion,

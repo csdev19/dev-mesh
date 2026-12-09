@@ -33,7 +33,6 @@ export const deviceInfoFields = {
 export const pendingDeviceValidator = v.object({
   ...deviceInfoFields,
   exchangePublicKey: v.string(),
-  sasCode: v.string(),
 });
 
 export default defineSchema({

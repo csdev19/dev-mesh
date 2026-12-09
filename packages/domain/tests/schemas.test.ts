@@ -8,6 +8,7 @@ import {
   PairingCodeInputSchema,
   PairingCodeSchema,
   PairingInvitePayloadSchema,
+  isAllowedConvexUrl,
   PairingStatusSchema,
   PendingDeviceSchema,
   PlatformSchema,
@@ -133,18 +134,14 @@ describe("pairing schemas", () => {
     expect(PairingCodeInputSchema.safeParse("nope").success).toBe(false);
   });
 
-  it("validates a pending device, including the 4-digit SAS", () => {
+  it("validates a pending device", () => {
     const pending = {
       name: "pixel-9-pro-xl",
       platform: "android",
       signPublicKey: key,
       exchangePublicKey: key,
-      sasCode: "0427",
     };
     expect(PendingDeviceSchema.parse(pending).capabilities).toEqual([]);
-    for (const sasCode of ["427", "04277", "abcd", "04 7", ""]) {
-      expect(PendingDeviceSchema.safeParse({ ...pending, sasCode }).success).toBe(false);
-    }
     expect(PendingDeviceSchema.safeParse({ ...pending, exchangePublicKey: "" }).success).toBe(
       false,
     );
@@ -161,6 +158,21 @@ describe("pairing schemas", () => {
       PairingInvitePayloadSchema.safeParse({ ...invite, convexUrl: "http://127.0.0.1:3210" })
         .success,
     ).toBe(true);
+    expect(
+      PairingInvitePayloadSchema.safeParse({ ...invite, convexUrl: "http://localhost:3210" })
+        .success,
+    ).toBe(true);
+    for (const convexUrl of [
+      "http://mesh.example.convex.cloud",
+      "http://192.168.1.5:3210",
+      "http://localhost.evil.test",
+      "http://127.0.0.1.evil.test",
+      "http://user@evil.test",
+      "ftp://mesh.example.convex.cloud",
+    ]) {
+      expect(PairingInvitePayloadSchema.safeParse({ ...invite, convexUrl }).success).toBe(false);
+      expect(isAllowedConvexUrl(convexUrl)).toBe(false);
+    }
     expect(
       PairingInvitePayloadSchema.safeParse({ ...invite, convexUrl: "not a url" }).success,
     ).toBe(false);
@@ -216,7 +228,6 @@ describe("ports use the { data, error } Result shape", () => {
         platform: "web",
         signPublicKey: key,
         exchangePublicKey: key,
-        sasCode: "1234",
       }),
     });
     expect(isFailure(result as Result<unknown, unknown>)).toBe(true);

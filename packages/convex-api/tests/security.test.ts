@@ -184,7 +184,7 @@ describe("pairing", () => {
   it("submitRequest with no open session answers PAIRING_CLOSED", async () => {
     const result = await t.mutation(api.pairingSessions.submitRequest, {
       codeHash: hex("nothing-open"),
-      device: { ...deviceInfo("j"), sasCode: "0000" },
+      device: { ...deviceInfo("j") },
     });
     expect(result).toMatchObject({ data: null, error: { code: "PAIRING_CLOSED" } });
   });
@@ -198,7 +198,7 @@ describe("pairing", () => {
     const submit = (codeHash: string) =>
       t.mutation(api.pairingSessions.submitRequest, {
         codeHash,
-        device: { ...deviceInfo("attacker"), sasCode: "9999" },
+        device: { ...deviceInfo("attacker") },
       });
 
     for (let i = 0; i < 5; i++) {
@@ -217,12 +217,12 @@ describe("pairing", () => {
     for (let i = 0; i < 4; i++) {
       await t.mutation(api.pairingSessions.submitRequest, {
         codeHash: hex(`guess-${i}`),
-        device: { ...deviceInfo("a"), sasCode: "1111" },
+        device: { ...deviceInfo("a") },
       });
     }
     const real = await t.mutation(api.pairingSessions.submitRequest, {
       codeHash: hex("real-code"),
-      device: { ...deviceInfo("joiner"), sasCode: "2222" },
+      device: { ...deviceInfo("joiner") },
     });
     expect(real.error).toBeNull();
   });
@@ -232,7 +232,7 @@ describe("pairing", () => {
     await advance(5 * MINUTE + 1000);
     const result = await t.mutation(api.pairingSessions.submitRequest, {
       codeHash: hex("late"),
-      device: { ...deviceInfo("slow"), sasCode: "3333" },
+      device: { ...deviceInfo("slow") },
     });
     expect(result).toMatchObject({ data: null, error: { code: "PAIRING_EXPIRED" } });
   });
@@ -246,7 +246,7 @@ describe("pairing", () => {
     vi.setSystemTime(Date.now() + 5 * MINUTE);
     const result = await t.mutation(api.pairingSessions.submitRequest, {
       codeHash: hex("late"),
-      device: { ...deviceInfo("slow"), sasCode: "3333" },
+      device: { ...deviceInfo("slow") },
     });
     expect(result.error?.code).toBe("PAIRING_EXPIRED");
     const pending = await t.query(api.pairingSessions.getPending, {
@@ -273,7 +273,7 @@ describe("pairing", () => {
     const joined = await openAndJoin(t, owner, "once");
     const again = await t.mutation(api.pairingSessions.submitRequest, {
       codeHash: joined.codeHash,
-      device: { ...deviceInfo("second"), sasCode: "4444" },
+      device: { ...deviceInfo("second") },
     });
     expect(again.error?.code).toBe("PAIRING_CLOSED");
   });
@@ -284,7 +284,7 @@ describe("pairing", () => {
     for (let i = 0; i < 30; i++) {
       const result = await t.mutation(api.pairingSessions.submitRequest, {
         codeHash: hex(`g-${i}`),
-        device: { ...deviceInfo("a"), sasCode: "5555" },
+        device: { ...deviceInfo("a") },
       });
       if (result.error?.message.includes("retry in")) limited++;
     }
@@ -346,13 +346,31 @@ describe("pairing", () => {
     expect(result.error?.code).toBe("INVALID_ARGUMENT");
   });
 
-  it("exposes the pending device (with SAS) to the owner only, and approve copies its keys", async () => {
+  it("tells the joiner who owns the session, taken from the owner's device row", async () => {
+    const codeHash = hex("owner-identity");
+    await t.mutation(api.pairingSessions.open, { ...auth(owner), codeHash });
+    const submitted = await t.mutation(api.pairingSessions.submitRequest, {
+      codeHash,
+      device: {
+        ...deviceInfo("joiner"),
+        // Nothing the joiner sends can name the owner; only the stored row does.
+        name: "claims-to-be-owner",
+      },
+    });
+    expect(submitted.data?.owner).toEqual({
+      deviceId: owner.deviceId,
+      name: "owner-box",
+      signPublicKey: deviceInfo("x").signPublicKey,
+    });
+  });
+
+  it("exposes the pending device to the owner only, and approve copies its keys", async () => {
     const joined = await openAndJoin(t, owner, "sas");
     const pending = await t.query(api.pairingSessions.getPending, {
       ...auth(owner),
       sessionId: joined.sessionId,
     });
-    expect(pending.data?.pendingDevice).toMatchObject({ sasCode: "1234", name: "joiner-sas" });
+    expect(pending.data?.pendingDevice).toMatchObject({ name: "joiner-sas" });
 
     const approved = await approve(t, owner, joined, "guest");
     expect(approved.error).toBeNull();

@@ -76,10 +76,27 @@ export interface SubmitPairingRequestInput {
 export interface ApprovePairingInput {
   readonly sessionId: string;
   readonly assignedRole: DeviceRole;
-  /** Workspace key sealed to the pending device's `exchangePublicKey`. */
+  /**
+   * Signed envelope holding the workspace key and device token sealed to the
+   * pending device's `exchangePublicKey`; opaque to the control plane.
+   */
   readonly encryptedWorkspaceKey: string;
   /** `SHA-256` of the freshly issued device token; the token itself is sealed away. */
   readonly issuedTokenHash: string;
+}
+
+/** The owner device a pairing session belongs to, as the control plane reports it. */
+export interface PairingOwnerIdentity {
+  readonly deviceId: string;
+  readonly name: string;
+  /** Ed25519 public key. Untrusted until the humans compare the SAS that covers it. */
+  readonly signPublicKey: string;
+}
+
+export interface SubmittedPairingRequest {
+  readonly sessionId: string;
+  /** Taken server-side from the owner device row that opened the session. */
+  readonly owner: PairingOwnerIdentity;
 }
 
 /** What the joining device sees while polling its own session. */
@@ -100,14 +117,14 @@ export interface IPairingPort {
    * Unauthenticated and rate-limited. Fails with `PAIRING_CLOSED`,
    * `PAIRING_EXPIRED` or `PAIRING_LOCKED`.
    */
-  submitRequest(input: SubmitPairingRequestInput): MeshResult<{ sessionId: string }>;
+  submitRequest(input: SubmitPairingRequestInput): MeshResult<SubmittedPairingRequest>;
   /** Owner-only. Returns the pending device for SAS verification, if any. */
   getPending(
     auth: DeviceAuth,
     sessionId: string,
   ): MeshResult<{ status: PairingStatus; pendingDevice: PendingDevice | null }>;
   /** Owner-only. */
-  approve(auth: DeviceAuth, input: ApprovePairingInput): MeshResult<void>;
+  approve(auth: DeviceAuth, input: ApprovePairingInput): MeshResult<{ deviceId: string }>;
   /** Owner-only. */
   cancel(auth: DeviceAuth, sessionId: string): MeshResult<void>;
   /** Joining device polls (or subscribes) for approval. */
@@ -121,4 +138,22 @@ export interface ICredentialStore {
   load(): MeshResult<LocalCredentials | null>;
   save(credentials: LocalCredentials): MeshResult<void>;
   clear(): MeshResult<void>;
+}
+
+/**
+ * A peer whose keys a human verified on this machine (SAS-checked at pairing).
+ * Keys that merely appear in the control plane's device list are never pins.
+ */
+export interface PinnedDevice {
+  readonly deviceId: string;
+  readonly name: string;
+  readonly role: DeviceRole;
+  readonly signPublicKey: string;
+  readonly exchangePublicKey?: string | undefined;
+}
+
+/** Local store of {@link PinnedDevice}s (`~/.dev-mesh/trust-cache.json`). */
+export interface ITrustStore {
+  get(deviceId: string): Promise<PinnedDevice | null>;
+  pin(device: PinnedDevice): Promise<void>;
 }

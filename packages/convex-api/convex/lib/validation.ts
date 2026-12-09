@@ -4,7 +4,6 @@ import { MeshFailure } from "./errors";
 
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
-const SAS_CODE = /^\d{4}$/;
 
 export const MAX_DEVICE_NAME = 64;
 export const MAX_CAPABILITIES = 16;
@@ -82,12 +81,6 @@ export function validateDeviceInfo<T extends DeviceInfoInput>(input: T): T {
     requireBase64Url(input.exchangePublicKey, "exchangePublicKey", MAX_KEY_LENGTH);
   }
   return { ...input, name };
-}
-
-export function requireSasCode(value: string): void {
-  if (!SAS_CODE.test(value)) {
-    throw new MeshFailure("INVALID_ARGUMENT", "sasCode must be exactly 4 digits.");
-  }
 }
 
 /** The server never parses a sealed bundle; it only bounds its size. */

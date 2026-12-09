@@ -61,7 +61,7 @@ export async function openAndJoin(t: Backend, owner: Ctx, label = "x"): Promise<
   if (opened.error !== null) throw new Error(opened.error.message);
   const submitted = await t.mutation(api.pairingSessions.submitRequest, {
     codeHash,
-    device: { ...deviceInfo(`joiner-${label}`), sasCode: "1234" },
+    device: { ...deviceInfo(`joiner-${label}`) },
   });
   if (submitted.error !== null) throw new Error(submitted.error.message);
   return {

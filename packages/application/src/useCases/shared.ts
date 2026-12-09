@@ -1,4 +1,4 @@
-import { hashToken, type SealedBox } from "@dev-mesh/crypto";
+import { hashToken } from "@dev-mesh/crypto";
 import { createMeshError, type MeshError } from "@dev-mesh/domain/errors";
 import type { DeviceAuth } from "@dev-mesh/domain/repositories";
 import type {
@@ -71,28 +71,4 @@ export function parseDeviceProfile(
   return parsed.success
     ? ok(parsed.data)
     : invalid(`Invalid device profile: ${parsed.error.message}`);
-}
-
-/** Sealed boxes travel through `encryptedWorkspaceKey` as a JSON string. */
-export function serializeSealedBox(box: SealedBox): string {
-  return JSON.stringify(box);
-}
-
-export function parseSealedBox(raw: string): SealedBox | null {
-  try {
-    const value = JSON.parse(raw) as Partial<SealedBox> | null;
-    if (
-      value !== null &&
-      typeof value === "object" &&
-      value.version === 1 &&
-      typeof value.ephemeralPublicKey === "string" &&
-      typeof value.nonce === "string" &&
-      typeof value.ciphertext === "string"
-    ) {
-      return value as SealedBox;
-    }
-    return null;
-  } catch {
-    return null;
-  }
 }

@@ -14,7 +14,9 @@ import { createMeshError } from "@dev-mesh/domain/errors";
 import type {
   ICredentialStore,
   IPairingPort,
+  ITrustStore,
   IWorkspaceStore,
+  PairingOwnerIdentity,
 } from "@dev-mesh/domain/repositories";
 import {
   Base64UrlSchema,
@@ -39,14 +41,13 @@ import {
   invalid,
   ok,
   parseDeviceProfile,
-  parseSealedBox,
   requireOwner,
-  serializeSealedBox,
   type AppResult,
   type DeviceProfile,
 } from "./shared";
+import { parseEnvelope, serializeEnvelope, signEnvelope, verifyEnvelope } from "./signedEnvelope";
 
-/** Content of the box carried in `encryptedWorkspaceKey` on approval. */
+/** Content of the box inside the signed envelope carried in `encryptedWorkspaceKey` on approval. */
 const ApprovalBundleSchema = z.object({
   v: z.literal(1),
   workspaceKey: Base64UrlSchema,
@@ -88,9 +89,13 @@ export function parseInvite(input: string): AppResult<ParsedInvite> {
       code,
       version,
     });
-    return parsed.success
-      ? ok({ code: parsed.data.code, convexUrl: parsed.data.convexUrl })
-      : invalid("Invalid or unsupported invite link");
+    if (parsed.success) return ok({ code: parsed.data.code, convexUrl: parsed.data.convexUrl });
+    const url = PairingInvitePayloadSchema.shape.convexUrl.safeParse(params.get("u"));
+    return invalid(
+      url.success
+        ? "Invalid or unsupported invite link"
+        : "Invalid invite link: the Convex URL must use https (http is allowed only for localhost)",
+    );
   }
   const code = normalizePairingCode(raw);
   return code === null
@@ -142,6 +147,32 @@ export async function openPairing(
 }
 
 // ---------------------------------------------------------------------------
+// SAS
+// ---------------------------------------------------------------------------
+
+/**
+ * Both sides call this with the same inputs: the pairing code, the owner's
+ * name and signing key, and the joiner's whole record. Malformed keys (which
+ * only a misbehaving control plane can produce) become a clean error.
+ */
+async function computeSas(
+  code: string,
+  owner: { readonly name: string; readonly signPublicKey: string },
+  joiner: PendingDevice,
+): Promise<AppResult<string>> {
+  try {
+    return ok(await deriveSasCode({ code, owner, joiner }));
+  } catch (cause) {
+    return fail(
+      createMeshError(
+        "INVALID_SIGNATURE",
+        `The pairing data is malformed and cannot be verified: ${cause instanceof Error ? cause.message : "unknown error"}`,
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Joining side: submitJoin
 // ---------------------------------------------------------------------------
 
@@ -166,6 +197,11 @@ export interface PendingJoin {
   readonly code: string;
   readonly codeHash: string;
   readonly sessionId: string;
+  /**
+   * The owner device as the control plane reported it. Not trusted until the
+   * humans compare `sas`, which covers its name and signing key.
+   */
+  readonly owner: PairingOwnerIdentity;
   /** 4-digit string to display; the owner sees the same digits. */
   readonly sas: string;
   readonly device: CreateDeviceInput;
@@ -191,26 +227,32 @@ export async function submitJoin(
     generateSigningKeypair(),
     generateExchangeKeypair(),
   ]);
-  const sas = await deriveSasCode(invite.data.code, exchange.publicKey);
 
   const profile = parseDeviceProfile(input.device, {
     signPublicKey: signing.publicKey,
     exchangePublicKey: exchange.publicKey,
   });
   if (profile.error) return fail(profile.error);
-  const pending = PendingDeviceSchema.safeParse({ ...profile.data, sasCode: sas });
+  const pending = PendingDeviceSchema.safeParse(profile.data);
   if (!pending.success) return invalid(`Invalid pending device: ${pending.error.message}`);
 
   const submitted = await deps.pairing.submitRequest({ codeHash, device: pending.data });
   if (submitted.error) return fail(submitted.error);
+
+  // The SAS needs the owner's key, which only the control plane's reply carries.
+  // A forged owner key yields digits that differ from the owner's screen.
+  const { owner } = submitted.data;
+  const sas = await computeSas(invite.data.code, owner, pending.data);
+  if (sas.error) return fail(sas.error);
 
   return ok({
     convexUrl: url.data,
     code: invite.data.code,
     codeHash,
     sessionId: submitted.data.sessionId,
-    sas,
-    device: profile.data,
+    owner,
+    sas: sas.data,
+    device: pending.data,
     signing,
     exchange,
   });
@@ -235,12 +277,11 @@ export interface PendingJoinView {
   readonly status: PairingStatus;
   readonly pendingDevice: PendingDevice | null;
   /**
-   * SAS computed locally by the owner from its own copy of the code and the
-   * pending device's exchange key. Display this one, not the server's.
+   * SAS computed locally by the owner from its own copy of the code, its own
+   * identity and the pending record as stored right now. Show this to the
+   * human and pass it back to {@link approveJoin}.
    */
   readonly sas: string | null;
-  /** False means the stored request was altered after the joiner computed its SAS. */
-  readonly sasMatches: boolean | null;
 }
 
 /** Owner-only. Poll this until `pendingDevice` appears, then show `sas` for human comparison. */
@@ -257,15 +298,22 @@ export async function getPendingJoin(
   if (pending.error) return fail(pending.error);
   const { status, pendingDevice } = pending.data;
   if (pendingDevice === null) {
-    return ok({ status, pendingDevice: null, sas: null, sasMatches: null });
+    return ok({ status, pendingDevice: null, sas: null });
   }
-  const sas = await deriveSasCode(code, pendingDevice.exchangePublicKey);
-  return ok({ status, pendingDevice, sas, sasMatches: sas === pendingDevice.sasCode });
+  const sas = await computeSas(
+    code,
+    { name: input.credentials.deviceName, signPublicKey: input.credentials.signPublicKey },
+    pendingDevice,
+  );
+  if (sas.error) return fail(sas.error);
+  return ok({ status, pendingDevice, sas: sas.data });
 }
 
 export interface ApproveJoinDeps {
   readonly workspaces: IWorkspaceStore;
   readonly pairing: IPairingPort;
+  /** Receives the approved device's keys as a human-verified pin. */
+  readonly trust: ITrustStore;
 }
 
 export interface ApproveJoinInput {
@@ -273,19 +321,29 @@ export interface ApproveJoinInput {
   readonly sessionId: string;
   readonly code: string;
   readonly assignedRole: DeviceRole;
+  /**
+   * The digits the human saw and confirmed (from {@link getPendingJoin}). The
+   * pending record is fetched again and must still produce exactly these
+   * digits, so what is approved is what was verified.
+   */
+  readonly confirmedSas: string;
 }
 
 export interface ApproveJoinOutput {
   readonly sessionId: string;
   readonly assignedRole: DeviceRole;
   readonly deviceName: string;
+  readonly deviceId: string;
 }
 
 /**
- * Owner-only. Call after the human compared the SAS. Re-checks the SAS against
- * the pending request, issues a fresh `deviceToken`, seals `{workspaceKey,
- * deviceToken, keyVersion}` to the joiner's exchange key and sends only that
- * sealed box plus `SHA-256(deviceToken)`.
+ * Owner-only. Call after the human compared the SAS. Re-fetches the pending
+ * record and refuses unless it still yields `confirmedSas`, issues a fresh
+ * `deviceToken`, seals `{workspaceKey, deviceToken, keyVersion}` to the
+ * joiner's exchange key, signs the sealed box with this device's signing key
+ * and sends only that envelope plus `SHA-256(deviceToken)`. Afterwards it
+ * checks the device row the control plane created carries the verified keys,
+ * and pins them locally.
  */
 export async function approveJoin(
   deps: ApproveJoinDeps,
@@ -295,52 +353,101 @@ export async function approveJoin(
   if (owner.error) return fail(owner.error);
   const role = DeviceRoleSchema.safeParse(input.assignedRole);
   if (!role.success) return invalid("Unknown role");
+  if (!/^\d{4}$/.test(input.confirmedSas))
+    return invalid("confirmedSas must be the 4 digits shown");
 
   const view = await getPendingJoin(deps, input);
   if (view.error) return fail(view.error);
-  const { status, pendingDevice, sasMatches } = view.data;
+  const { status, pendingDevice, sas } = view.data;
   if (pendingDevice === null || status !== "pending") {
     return fail(createMeshError("PAIRING_CLOSED", "No device is waiting for approval."));
   }
-  if (!sasMatches) {
+  if (sas !== input.confirmedSas) {
     return fail(
       createMeshError(
         "INVALID_SIGNATURE",
-        "The verification digits do not match; the join request may have been tampered with.",
+        "The join request changed after the verification digits were shown; it may have been tampered with.",
       ),
     );
   }
 
-  const auth = await authOf(input.credentials);
+  const { credentials } = input;
+  if (!credentials.exchangePrivateKey) {
+    return invalid("This device has no exchange key; it cannot approve devices.");
+  }
+  const auth = await authOf(credentials);
   const workspace = await deps.workspaces.getWorkspace(auth);
   if (workspace.error) return fail(workspace.error);
+  if (workspace.data.keyVersion !== credentials.keyVersion) {
+    return invalid(
+      `This device holds workspace key version ${String(credentials.keyVersion)} but the workspace is at ` +
+        `${String(workspace.data.keyVersion)}. Run \`dev-mesh sync-key\` first, then approve again.`,
+    );
+  }
 
   const deviceToken = generateDeviceToken();
   const issuedTokenHash = await hashToken(deviceToken);
   const bundle: z.infer<typeof ApprovalBundleSchema> = {
     v: 1,
-    workspaceKey: input.credentials.workspaceKey,
+    workspaceKey: credentials.workspaceKey,
     deviceToken,
-    keyVersion: workspace.data.keyVersion,
+    keyVersion: credentials.keyVersion,
   };
   const box = await sealPayload(
     pendingDevice.exchangePublicKey,
     JSON.stringify(bundle),
     input.sessionId,
   );
+  const envelope = await signEnvelope(credentials.signPrivateKey, {
+    purpose: "pairing-approval",
+    context: input.sessionId,
+    keyVersion: credentials.keyVersion,
+    signerDeviceId: credentials.deviceId,
+    recipientExchangePublicKey: pendingDevice.exchangePublicKey,
+    box,
+  });
 
   const approved = await deps.pairing.approve(auth, {
     sessionId: input.sessionId,
     assignedRole: role.data,
-    encryptedWorkspaceKey: serializeSealedBox(box),
+    encryptedWorkspaceKey: serializeEnvelope(envelope),
     issuedTokenHash,
   });
   if (approved.error) return fail(approved.error);
+  const { deviceId } = approved.data;
+
+  // The control plane copied the pending record into a device row when it
+  // approved. If that row does not carry the keys the human verified, the
+  // record was swapped after it was read: cut the device off.
+  const listed = await deps.workspaces.listDevices(auth);
+  const created = listed.error === null ? listed.data.find((d) => d.id === deviceId) : undefined;
+  if (
+    created === undefined ||
+    created.signPublicKey !== pendingDevice.signPublicKey ||
+    created.exchangePublicKey !== pendingDevice.exchangePublicKey
+  ) {
+    await deps.workspaces.revokeDevice(auth, deviceId);
+    return fail(
+      createMeshError(
+        "INVALID_SIGNATURE",
+        "The device created by the control plane does not carry the verified keys; it was revoked.",
+      ),
+    );
+  }
+
+  await deps.trust.pin({
+    deviceId,
+    name: pendingDevice.name,
+    role: role.data,
+    signPublicKey: pendingDevice.signPublicKey,
+    exchangePublicKey: pendingDevice.exchangePublicKey,
+  });
 
   return ok({
     sessionId: input.sessionId,
     assignedRole: role.data,
     deviceName: pendingDevice.name,
+    deviceId,
   });
 }
 
@@ -372,6 +479,8 @@ export interface ClaimApprovalDeps {
   readonly workspaces: IWorkspaceStore;
   readonly pairing: IPairingPort;
   readonly credentials: ICredentialStore;
+  /** Receives the owner's signing key as a pin once its signature is verified. */
+  readonly trust: ITrustStore;
   /** Injectable for tests; defaults to `setTimeout`. */
   readonly sleep?: (ms: number) => Promise<void>;
 }
@@ -395,10 +504,15 @@ export interface ClaimApprovalOutput {
 const defaultSleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
+/** Attempts at confirming the claim before giving up; the owner's device is revoked if none lands. */
+const ACK_ATTEMPTS = 3;
+
 /**
- * Waits for the owner's decision, opens the sealed bundle with the local
- * exchange key, checks the new token works, stores credentials, then acks so
- * the server can purge the sealed secrets.
+ * Waits for the owner's decision, verifies the owner's signature on the
+ * envelope against the key the humans compared in the SAS, opens the sealed
+ * bundle with the local exchange key, checks the new token works, pins the
+ * owner, stores credentials, then acks so the server can purge the sealed
+ * secrets.
  */
 export async function claimApproval(
   deps: ClaimApprovalDeps,
@@ -433,13 +547,39 @@ export async function claimApproval(
   if (!encryptedWorkspaceKey || !workspaceId || !deviceId || !assignedRole) {
     return fail(createMeshError("DECRYPT_FAILED", "The approval is missing required fields."));
   }
-  const box = parseSealedBox(encryptedWorkspaceKey);
-  if (box === null) return fail(createMeshError("DECRYPT_FAILED", "Malformed sealed bundle."));
-  const opened = await openPayload(join.exchange.privateKey, box, join.sessionId);
+  const envelope = parseEnvelope(encryptedWorkspaceKey);
+  if (envelope === null) return fail(createMeshError("DECRYPT_FAILED", "Malformed sealed bundle."));
+  if (
+    envelope.purpose !== "pairing-approval" ||
+    envelope.context !== join.sessionId ||
+    envelope.signerDeviceId !== join.owner.deviceId ||
+    envelope.recipientExchangePublicKey !== join.exchange.publicKey
+  ) {
+    return fail(
+      createMeshError(
+        "INVALID_SIGNATURE",
+        "The approval is not addressed to this pairing request or was issued by a different device.",
+      ),
+    );
+  }
+  // The owner key was covered by the SAS the humans compared, so a signature
+  // that verifies against it proves the bundle comes from the device the owner
+  // approved on, not from the control plane.
+  if (!(await verifyEnvelope(envelope, join.owner.signPublicKey))) {
+    return fail(
+      createMeshError("INVALID_SIGNATURE", "The approval is not signed by the owner device."),
+    );
+  }
+  const opened = await openPayload(join.exchange.privateKey, envelope.box, join.sessionId);
   if (opened.error) return fail(opened.error);
   const bundle = parseBundle(opened.data);
   if (bundle === null) {
     return fail(createMeshError("DECRYPT_FAILED", "The sealed bundle has an unexpected shape."));
+  }
+  if (bundle.keyVersion !== envelope.keyVersion) {
+    return fail(
+      createMeshError("INVALID_SIGNATURE", "The signed key version does not match the bundle."),
+    );
   }
 
   // Prove the issued token is live before persisting anything.
@@ -462,11 +602,32 @@ export async function claimApproval(
   });
   if (!credentials.success) return invalid(`Invalid credentials: ${credentials.error.message}`);
 
+  await deps.trust.pin({
+    deviceId: join.owner.deviceId,
+    name: join.owner.name,
+    role: "owner",
+    signPublicKey: join.owner.signPublicKey,
+  });
+
   const saved = await deps.credentials.save(credentials.data);
   if (saved.error) return fail(saved.error);
 
-  const acked = await deps.pairing.ackClaim(join.sessionId, join.codeHash);
-  if (acked.error) return fail(acked.error);
+  let acked = await deps.pairing.ackClaim(join.sessionId, join.codeHash);
+  for (let attempt = 1; acked.error !== null && attempt < ACK_ATTEMPTS; attempt += 1) {
+    await sleep(intervalMs);
+    acked = await deps.pairing.ackClaim(join.sessionId, join.codeHash);
+  }
+  if (acked.error) {
+    // Credentials stay on disk: they are valid. Without the ack the control
+    // plane revokes the new device about a minute after approval.
+    return fail({
+      ...acked.error,
+      message:
+        `This device's credentials were saved, but confirming the pairing failed: ${acked.error.message} ` +
+        "Unconfirmed devices are revoked by the control plane shortly after approval; " +
+        "if 'dev-mesh devices' reports this device as revoked, ask the owner to pair it again.",
+    });
+  }
 
   return ok({
     workspaceId,

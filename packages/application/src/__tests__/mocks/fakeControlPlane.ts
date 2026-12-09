@@ -6,13 +6,16 @@ import type {
   DeviceAuth,
   ICredentialStore,
   IPairingPort,
+  ITrustStore,
   IWorkspaceStore,
   MeshResult,
   OpenPairingInput,
   OpenedPairing,
   PairingSessionView,
+  PinnedDevice,
   SealedKeyForDevice,
   SubmitPairingRequestInput,
+  SubmittedPairingRequest,
   WorkspaceRecord,
 } from "@dev-mesh/domain/repositories";
 import type {
@@ -28,6 +31,7 @@ const MAX_FAILED_ATTEMPTS = 5;
 interface Session {
   id: string;
   workspaceId: string;
+  createdByDeviceId: string;
   codeHash: string;
   status: PairingStatus;
   expiresAt: number;
@@ -62,6 +66,8 @@ export class FakeControlPlane implements IWorkspaceStore, IPairingPort {
   readonly devices: Device[] = [];
   readonly sessions: Session[] = [];
   readonly rotations: SealedKeyForDevice[][] = [];
+  /** Makes `ackClaim` fail, to exercise the joiner's retry path. */
+  ackFailures = 0;
   private workspace: WorkspaceRecord | null = null;
   private counter = 0;
 
@@ -165,6 +171,7 @@ export class FakeControlPlane implements IWorkspaceStore, IPairingPort {
     const session: Session = {
       id: this.nextId("ps"),
       workspaceId: auth.workspaceId,
+      createdByDeviceId: caller.data.id,
       codeHash: input.codeHash,
       status: "open",
       expiresAt: this.now + SESSION_TTL_MS,
@@ -176,7 +183,7 @@ export class FakeControlPlane implements IWorkspaceStore, IPairingPort {
     return success({ sessionId: session.id, expiresAt: session.expiresAt });
   }
 
-  async submitRequest(input: SubmitPairingRequestInput): MeshResult<{ sessionId: string }> {
+  async submitRequest(input: SubmitPairingRequestInput): MeshResult<SubmittedPairingRequest> {
     this.record("submitRequest", input);
     const match = this.sessions.find((s) => s.codeHash === input.codeHash);
     if (!match) {
@@ -197,7 +204,11 @@ export class FakeControlPlane implements IWorkspaceStore, IPairingPort {
     if (match.status !== "open") return failure("PAIRING_CLOSED");
     match.status = "pending";
     match.pendingDevice = input.device;
-    return success({ sessionId: match.id });
+    const owner = this.devices.find((d) => d.id === match.createdByDeviceId) as Device;
+    return success({
+      sessionId: match.id,
+      owner: { deviceId: owner.id, name: owner.name, signPublicKey: owner.signPublicKey },
+    });
   }
 
   async getPending(
@@ -212,7 +223,7 @@ export class FakeControlPlane implements IWorkspaceStore, IPairingPort {
     return success({ status: session.status, pendingDevice: session.pendingDevice });
   }
 
-  async approve(auth: DeviceAuth, input: ApprovePairingInput): MeshResult<void> {
+  async approve(auth: DeviceAuth, input: ApprovePairingInput): MeshResult<{ deviceId: string }> {
     this.record("approve", { auth, input });
     const caller = this.authenticateOwner(auth);
     if (caller.error) return caller;
@@ -220,9 +231,8 @@ export class FakeControlPlane implements IWorkspaceStore, IPairingPort {
     if (!session || session.status !== "pending" || !session.pendingDevice) {
       return failure("PAIRING_CLOSED");
     }
-    const { sasCode: _sas, ...device } = session.pendingDevice;
     const row: Device = {
-      ...device,
+      ...session.pendingDevice,
       id: this.nextId("dev"),
       workspaceId: session.workspaceId,
       role: input.assignedRole,
@@ -235,7 +245,7 @@ export class FakeControlPlane implements IWorkspaceStore, IPairingPort {
     session.assignedRole = input.assignedRole;
     session.encryptedWorkspaceKey = input.encryptedWorkspaceKey;
     session.deviceId = row.id;
-    return success(undefined);
+    return success({ deviceId: row.id });
   }
 
   async cancel(auth: DeviceAuth, sessionId: string): MeshResult<void> {
@@ -271,6 +281,10 @@ export class FakeControlPlane implements IWorkspaceStore, IPairingPort {
 
   async ackClaim(sessionId: string, codeHash: string): MeshResult<void> {
     this.record("ackClaim", { sessionId, codeHash });
+    if (this.ackFailures > 0) {
+      this.ackFailures -= 1;
+      return failure("PAIRING_CLOSED");
+    }
     const session = this.sessions.find((s) => s.id === sessionId && s.codeHash === codeHash);
     if (!session || session.status !== "approved") return failure("PAIRING_CLOSED");
     session.encryptedWorkspaceKey = undefined;
@@ -296,5 +310,18 @@ export class FakeCredentialStore implements ICredentialStore {
   async clear(): MeshResult<void> {
     this.current = null;
     return success(undefined);
+  }
+}
+
+/** One per simulated machine; stands in for `~/.dev-mesh/trust-cache.json`. */
+export class FakeTrustStore implements ITrustStore {
+  readonly pins = new Map<string, PinnedDevice>();
+
+  async get(deviceId: string): Promise<PinnedDevice | null> {
+    return this.pins.get(deviceId) ?? null;
+  }
+
+  async pin(device: PinnedDevice): Promise<void> {
+    this.pins.set(device.deviceId, device);
   }
 }
