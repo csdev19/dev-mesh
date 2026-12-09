@@ -103,6 +103,8 @@
       "devDependencies": {
         "@dev-mesh/application": "workspace:*",
         "@dev-mesh/config": "workspace:*",
+        "@dev-mesh/crypto": "workspace:*",
+        "@types/bun": "catalog:",
         "@types/node": "^22.14.1",
         "typescript": "catalog:",
         "vitest": "catalog:",
