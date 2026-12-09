@@ -44,11 +44,25 @@ export function createIndexedDbStorage(
     delete: async (key) => {
       await request((await store("readwrite")).delete(key));
     },
+    destroy: async () => {
+      // Close our own connection first: a deletion waits for every open one.
+      if (opened !== null) (await opened.catch(() => null))?.close();
+      opened = null;
+      await new Promise<void>((resolve, reject) => {
+        const req = factory.deleteDatabase(dbName);
+        req.onsuccess = () => resolve();
+        req.onerror = () => reject(req.error ?? new Error("Could not delete IndexedDB"));
+        req.onblocked = () => resolve();
+      });
+    },
   };
 }
+
+let browserStore: WebKeyStore | null = null;
 
 /** The browser's key store, or `null` when IndexedDB is unavailable (SSR, private modes). */
 export function getBrowserKeyStore(): WebKeyStore | null {
   if (typeof indexedDB === "undefined") return null;
-  return createWebKeyStore(createIndexedDbStorage(indexedDB));
+  browserStore ??= createWebKeyStore(createIndexedDbStorage(indexedDB));
+  return browserStore;
 }
