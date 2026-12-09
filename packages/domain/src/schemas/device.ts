@@ -36,6 +36,8 @@ export const DeviceSchema = z.object({
   capabilities: CapabilitiesSchema,
   tailscaleHost: z.string().min(1).max(253).optional(),
   signPublicKey: Base64UrlSchema,
+  /** X25519 public key; target of sealed `workspaceKey` deliveries on rotation. */
+  exchangePublicKey: Base64UrlSchema.optional(),
   tokenHash: Sha256HexSchema,
   keyVersion: z.number().int().positive(),
   createdAt: z.number().int().nonnegative(),
@@ -51,6 +53,7 @@ export const CreateDeviceInputSchema = z.object({
   capabilities: CapabilitiesSchema.default([]),
   tailscaleHost: z.string().min(1).max(253).optional(),
   signPublicKey: Base64UrlSchema,
+  exchangePublicKey: Base64UrlSchema.optional(),
 });
 export type CreateDeviceInput = z.infer<typeof CreateDeviceInputSchema>;
 
@@ -64,6 +67,8 @@ export const LocalCredentialsSchema = z.object({
   deviceToken: Base64UrlSchema,
   signPublicKey: Base64UrlSchema,
   signPrivateKey: Base64UrlSchema,
+  /** X25519 private key used to open sealed `workspaceKey` rotations. */
+  exchangePrivateKey: Base64UrlSchema.optional(),
   workspaceKey: Base64UrlSchema,
   keyVersion: z.number().int().positive(),
 });
