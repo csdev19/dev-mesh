@@ -8,12 +8,38 @@ import type { DirectoryTransport } from "../control-plane/controlPlane";
 
 const MAX_URL_LENGTH = 512;
 const URL_PATH = /^\/[A-Za-z0-9._~/-]*$/;
-const IPV4_LITERAL = /^\d{1,3}(\.\d{1,3}){3}$/;
+const DNS_LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+/** Name spaces that only resolve on a private network, never a public relay or preview. */
+const PRIVATE_SUFFIXES = [
+  ".localhost",
+  ".local",
+  ".internal",
+  ".lan",
+  ".intranet",
+  ".corp",
+  ".private",
+  ".home",
+  ".home.arpa",
+];
 const TS_NET_SUFFIX = ".ts.net";
 // Whitespace, control characters (C0, DEL, C1), backslashes and percent escapes: `new URL`
 // would silently strip or rewrite them, so the raw text is rejected first.
 // eslint-disable-next-line no-control-regex
 const UNSAFE_RAW = /[\s\\%\u0000-\u001f\u007f-\u009f‪-‮⁦-⁩]/;
+
+/**
+ * A name that looks like a public DNS host: two or more valid labels, no trailing
+ * dot, no private-network suffix and a non-numeric top label. The last rule also
+ * rejects every IPv4 literal (`new URL` normalises `2130706433` and `0x7f.1` to
+ * dotted decimal) and the bracketed IPv6 form never reaches here.
+ */
+function looksPublicHost(host: string): boolean {
+  if (host === "localhost" || host.startsWith("[")) return false;
+  if (PRIVATE_SUFFIXES.some((suffix) => host.endsWith(suffix))) return false;
+  const labels = host.split(".");
+  if (labels.length < 2 || !labels.every((label) => DNS_LABEL.test(label))) return false;
+  return !/^\d+$/.test(labels[labels.length - 1]!);
+}
 
 export type EndpointScheme = "wss:" | "https:";
 
@@ -45,19 +71,10 @@ export function validateDirectoryUrl(
   const host = url.hostname.toLowerCase();
   if (transport === "tailscale_serve") {
     if (!host.endsWith(TS_NET_SUFFIX) || host.length === TS_NET_SUFFIX.length) return null;
-    if (host.startsWith(".") || host.includes("..")) return null;
+    if (!looksPublicHost(host)) return null;
     return URL_PATH.test(url.pathname) ? value : null;
   }
-  if (
-    !host.includes(".") ||
-    host.startsWith("[") ||
-    IPV4_LITERAL.test(host) ||
-    host === "localhost" ||
-    host.endsWith(".localhost") ||
-    host.endsWith(".local")
-  ) {
-    return null;
-  }
+  if (!looksPublicHost(host)) return null;
   return url.pathname === "/" || !URL_PATH.test(url.pathname) ? null : value;
 }
 

@@ -52,6 +52,52 @@ describe("URL validation", () => {
     expect(validateSessionEndpoint("ws://relay.example.com/base", "e2ee_relay")).toBeNull();
   });
 
+  it.each([
+    "wss://127.0.0.1/base",
+    "wss://192.168.1.10/base",
+    "wss://2130706433/base",
+    "wss://0x7f.1/base",
+    "wss://[::1]/base",
+    "wss://[fd00::1]/base",
+    "wss://localhost./base",
+    "wss://relay/base",
+    "wss://relay.internal/base",
+    "wss://nas.lan/base",
+    "wss://nas.home.arpa/base",
+    "wss://relay.example.com./base",
+    "wss://user:pw@relay.example.com/base",
+    "wss://relay.example.com/base?token=1",
+    "wss://relay.example.com/base#x",
+    "wss://rel_ay.example.com/base",
+    "https://relay.example.com/base",
+  ])("rejects the relay endpoint %s", (url) => {
+    expect(validateSessionEndpoint(url, "e2ee_relay")).toBeNull();
+  });
+
+  it.each([
+    "wss://goodspeed/mesh-pty",
+    "wss://goodspeed.local/mesh-pty",
+    "wss://100.64.0.5/mesh-pty",
+    "wss://localhost/mesh-pty",
+    "wss://ts.net/mesh-pty",
+    "wss://.ts.net/mesh-pty",
+    "wss://a..tail1234.ts.net/mesh-pty",
+    "wss://goodspeed.tail1234.ts.net./mesh-pty",
+    "wss://goodspeed.tail1234.ts.net.evil.com/mesh-pty",
+    "ws://goodspeed.tail1234.ts.net/mesh-pty",
+  ])("rejects the tailscale endpoint %s", (url) => {
+    expect(validateSessionEndpoint(url, "tailscale_serve")).toBeNull();
+  });
+
+  it("accepts a public relay with a port and punycode labels", () => {
+    expect(
+      validateSessionEndpoint("wss://relay.example.com:8443/base", "e2ee_relay"),
+    ).not.toBeNull();
+    expect(
+      validateSessionEndpoint("wss://xn--relay-9na.example.com/base", "e2ee_relay"),
+    ).not.toBeNull();
+  });
+
   it("only accepts wss for session endpoints and https for previews", () => {
     expect(
       validateSessionEndpoint("https://goodspeed.tail1234.ts.net/p", "tailscale_serve"),
