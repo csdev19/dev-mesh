@@ -1,71 +1,143 @@
 #!/usr/bin/env bun
+import { homedir } from "node:os";
+import { createInterface } from "node:readline/promises";
 import { CRYPTO_PROTOCOL_VERSION } from "@dev-mesh/crypto";
-import type { Result } from "@dev-mesh/domain/types";
+import { parseArgs } from "./args";
+import { devicesCommand } from "./commands/devices";
+import { EXIT_FAILURE, EXIT_OK, EXIT_USAGE } from "./commands/common";
+import { initCommand } from "./commands/init";
+import { joinCommand } from "./commands/join";
+import { pairCommand } from "./commands/pair";
+import { revokeCommand } from "./commands/revoke";
+import { rotateKeyCommand } from "./commands/rotateKey";
+import { syncKeyCommand } from "./commands/syncKey";
+import { detectHostProfile, type CliContext, type CliIo } from "./context";
+import { connectConvexHttp } from "./transport/convexClient";
 
 export interface CliCommandSpec {
   readonly name: string;
+  readonly usage: string;
   readonly description: string;
 }
 
-/**
- * Top-level Dev Mesh CLI commands.
- */
+/** Stage 1 commands. `up`, `clip` and `run` arrive with later stages. */
 export const CLI_COMMANDS: readonly CliCommandSpec[] = [
-  { name: "init", description: "Initialize local device identity and mesh config" },
-  { name: "up", description: "Start the local agent and connect to the mesh control plane" },
-  { name: "pair", description: "Generate a one-time pairing token for another device" },
-  { name: "join", description: "Join an existing mesh using a pairing token" },
-  { name: "clip", description: "Send or inspect end-to-end encrypted inbox snippets" },
-  { name: "run", description: "Invoke a declared action on a paired device" },
-  { name: "status", description: "Display device identity, paired peers, and connection state" },
+  {
+    name: "init",
+    usage: "init [--convex <url>] [--name <label>] [--workspace <name>] [--force]",
+    description: "Create a workspace; this device becomes its owner",
+  },
+  {
+    name: "pair",
+    usage: "pair [--no-qr] [--role runner|guest|owner]",
+    description: "Open a 5-minute pairing window and approve the joining device",
+  },
+  {
+    name: "join",
+    usage: "join <code|link> [--convex <url>] [--name <label>] [--force]",
+    description: "Join an existing mesh with a pairing code",
+  },
+  { name: "devices", usage: "devices", description: "List the devices of the workspace" },
+  {
+    name: "revoke",
+    usage: "revoke <deviceId> [--rotate]",
+    description: "Revoke a device (owner only)",
+  },
+  { name: "rotate-key", usage: "rotate-key", description: "Rotate the workspace key (owner only)" },
+  {
+    name: "sync-key",
+    usage: "sync-key",
+    description: "Pick up a workspace key rotated by the owner",
+  },
 ] as const;
 
-/**
- * Render usage and command summary text for the Dev Mesh CLI.
- */
+type Command = (
+  args: NonNullable<ReturnType<typeof parseArgs>["data"]>,
+  ctx: CliContext,
+) => Promise<number>;
+
+const HANDLERS: Readonly<Record<string, Command>> = {
+  init: initCommand,
+  pair: pairCommand,
+  join: joinCommand,
+  devices: devicesCommand,
+  revoke: revokeCommand,
+  "rotate-key": rotateKeyCommand,
+  "sync-key": syncKeyCommand,
+};
+
+/** Render usage and command summary text for the Dev Mesh CLI. */
 export function formatHelp(): string {
-  const commandLines = CLI_COMMANDS.map((cmd) => `  ${cmd.name.padEnd(10)} ${cmd.description}`);
+  const lines = CLI_COMMANDS.map((cmd) => `  ${cmd.usage}\n      ${cmd.description}`);
   return [
     `dev-mesh (protocol v${String(CRYPTO_PROTOCOL_VERSION)})`,
     "",
     "Usage: dev-mesh <command> [options]",
     "",
     "Commands:",
-    ...commandLines,
+    ...lines,
     "",
-    "Run `dev-mesh --help` to display this usage guide.",
+    "Control plane: --convex <url>, or DEV_MESH_CONVEX_URL. State lives in $HOME/.dev-mesh/.",
   ].join("\n");
 }
 
-/**
- * Parse CLI arguments and execute the matching stub command.
- */
-export function runCli(
-  argv: readonly string[],
-  io: { writeOut: (line: string) => void; writeErr: (line: string) => void } = {
-    writeOut: (line) => console.log(line),
-    writeErr: (line) => console.error(line),
-  },
-): Result<number, string> {
-  const command = argv[0];
-
-  if (!command || command === "help" || command === "--help" || command === "-h") {
-    io.writeOut(formatHelp());
-    return { data: 0, error: null };
+/** Parses `argv`, runs the command and returns the process exit code. Never throws. */
+export async function runCli(argv: readonly string[], ctx: CliContext): Promise<number> {
+  const parsed = parseArgs(argv);
+  if (parsed.error !== null) {
+    ctx.io.err(`error: ${parsed.error}`);
+    return EXIT_USAGE;
   }
-
-  const matched = CLI_COMMANDS.find((entry) => entry.name === command);
-  if (!matched) {
-    io.writeErr(`Unknown command: ${command}`);
-    io.writeOut(formatHelp());
-    return { data: null, error: `Unknown command: ${command}` };
+  const args = parsed.data;
+  if (args.command === undefined || args.command === "help" || args.flags.has("help")) {
+    ctx.io.out(formatHelp());
+    return EXIT_OK;
   }
+  const handler = HANDLERS[args.command];
+  if (handler === undefined) {
+    ctx.io.err(`error: unknown command "${args.command}"`);
+    ctx.io.out(formatHelp());
+    return EXIT_USAGE;
+  }
+  try {
+    return await handler(args, ctx);
+  } catch (error) {
+    // Transport failures (offline, bad URL) and local I/O errors land here.
+    ctx.io.err(`error: ${error instanceof Error ? error.message : String(error)}`);
+    return EXIT_FAILURE;
+  }
+}
 
-  io.writeOut(`dev-mesh ${matched.name}: scaffold stub (not yet implemented)`);
-  return { data: 0, error: null };
+function terminalIo(): CliIo {
+  return {
+    out: (line) => console.log(line),
+    err: (line) => console.error(line),
+    prompt: async (question) => {
+      const rl = createInterface({ input: process.stdin, output: process.stdout });
+      try {
+        return await rl.question(question);
+      } catch {
+        return "";
+      } finally {
+        rl.close();
+      }
+    },
+  };
+}
+
+export function createContext(env: Readonly<Record<string, string | undefined>>): CliContext {
+  return {
+    env,
+    home: env.HOME && env.HOME.length > 0 ? env.HOME : homedir(),
+    io: terminalIo(),
+    connect: connectConvexHttp,
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    pollIntervalMs: 1000,
+    now: () => Date.now(),
+    hostProfile: detectHostProfile,
+  };
 }
 
 if (import.meta.main) {
-  const result = runCli(process.argv.slice(2));
-  process.exitCode = result.error === null ? result.data : 1;
+  process.exitCode = await runCli(process.argv.slice(2), createContext(process.env));
 }

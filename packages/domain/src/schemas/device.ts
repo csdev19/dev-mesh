@@ -38,7 +38,8 @@ export const DeviceSchema = z.object({
   signPublicKey: Base64UrlSchema,
   /** X25519 public key; target of sealed `workspaceKey` deliveries on rotation. */
   exchangePublicKey: Base64UrlSchema.optional(),
-  tokenHash: Sha256HexSchema,
+  /** Server-side bearer hash; never returned to clients, so absent on adapter output. */
+  tokenHash: Sha256HexSchema.optional(),
   keyVersion: z.number().int().positive(),
   createdAt: z.number().int().nonnegative(),
   revokedAt: z.number().int().nonnegative().optional(),

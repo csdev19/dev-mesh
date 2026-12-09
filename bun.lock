@@ -26,13 +26,22 @@
         "dev-mesh": "./src/index.ts",
       },
       "dependencies": {
+        "@dev-mesh/application": "workspace:*",
         "@dev-mesh/crypto": "workspace:*",
         "@dev-mesh/domain": "workspace:*",
+        "convex": "catalog:",
+        "uqr": "^0.1.2",
+        "zod": "catalog:",
       },
       "devDependencies": {
+        "@convex-dev/rate-limiter": "0.4.3",
         "@dev-mesh/config": "workspace:*",
+        "@edge-runtime/vm": "5.0.0",
         "@types/bun": "catalog:",
+        "@types/node": "^22.14.1",
+        "convex-test": "0.0.76",
         "typescript": "catalog:",
+        "vite": "catalog:",
         "vitest": "catalog:",
       },
     },
@@ -2001,6 +2010,8 @@
     "until-async": ["until-async@3.0.3", "", {}, "sha512-Ix78tBf1shsd8V8zc+msjiUk8Yf6upBuqR9iTgcWTyNFkTPy7hMonnsG/W6jhu53vrNTB0VZHxSNayRHrF+Auw=="],
 
     "update-browserslist-db": ["update-browserslist-db@1.2.3", "", { "dependencies": { "escalade": "^3.2.0", "picocolors": "^1.1.1" }, "peerDependencies": { "browserslist": ">= 4.21.0" }, "bin": { "update-browserslist-db": "cli.js" } }, "sha512-Js0m9cx+qOgDxo0eMiFGEueWztz+d4+M3rGlmKPT+T4IS/jP4ylw3Nwpu6cpTTP8R1MAC1kF4VbdLt3ARf209w=="],
+
+    "uqr": ["uqr@0.1.3", "", {}, "sha512-0rjE8iEJe4YmT9TOhwsZtqCMRLc5DXZUI2UEYUUg63ikBkqqE5EYWaI0etFe/5KUcmcYwLih2RND1kq+hrUJXA=="],
 
     "uri-js": ["uri-js@4.4.1", "", { "dependencies": { "punycode": "^2.1.0" } }, "sha512-7rKUyy33Q1yc98pQ1DAmLtwX109F7TIfWlW1Ydo8Wl1ii1SeHieeh0HHfPeL2fMXK6z0s8ecKs9frCuLJvndBg=="],
 

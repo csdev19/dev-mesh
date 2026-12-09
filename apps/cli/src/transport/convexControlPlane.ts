@@ -1,0 +1,288 @@
+import { makeFunctionReference } from "convex/server";
+import { createMeshError, isMeshErrorCode, type MeshError } from "@dev-mesh/domain/errors";
+import type {
+  ApprovePairingInput,
+  CreateWorkspaceInput,
+  CreateWorkspaceOutput,
+  DeviceAuth,
+  IPairingPort,
+  IWorkspaceStore,
+  MeshResult,
+  OpenPairingInput,
+  OpenedPairing,
+  PairingSessionView,
+  SealedKeyForDevice,
+  SubmitPairingRequestInput,
+  WorkspaceRecord,
+} from "@dev-mesh/domain/repositories";
+import {
+  DeviceSchema,
+  PairingStatusSchema,
+  PendingDeviceSchema,
+  type Device,
+  type PairingStatus,
+  type PendingDevice,
+} from "@dev-mesh/domain/schemas";
+import type { ConvexLike } from "./convexClient";
+
+const query = (name: string) => makeFunctionReference<"query">(name);
+const mutation = (name: string) => makeFunctionReference<"mutation">(name);
+
+/**
+ * The public Convex functions of `@dev-mesh/convex-api`, addressed by name.
+ * Name-based references keep the CLI free of a dependency on the backend
+ * package; the contract is exercised end to end by `tests/cliFlow.test.ts`.
+ */
+const api = {
+  workspaces: { create: mutation("workspaces:create"), get: query("workspaces:get") },
+  devices: {
+    list: query("devices:list"),
+    revoke: mutation("devices:revoke"),
+    updateKeyVersion: mutation("devices:updateKeyVersion"),
+    getMyEncryptedKey: query("devices:getMyEncryptedKey"),
+  },
+  pairingSessions: {
+    open: mutation("pairingSessions:open"),
+    submitRequest: mutation("pairingSessions:submitRequest"),
+    getPending: query("pairingSessions:getPending"),
+    approve: mutation("pairingSessions:approve"),
+    cancel: mutation("pairingSessions:cancel"),
+    getSession: query("pairingSessions:getSession"),
+    ackClaim: mutation("pairingSessions:ackClaim"),
+  },
+} as const;
+
+/**
+ * Error from the control plane. Besides the seven domain codes, `convex-api`
+ * also returns `INVALID_ARGUMENT` and `CONFLICT`; they pass through unchanged
+ * so the CLI can print them, although `MeshError`'s union does not name them.
+ */
+type ApiErrorLike = { readonly code: string; readonly message: string };
+
+function toMeshError(error: ApiErrorLike): MeshError {
+  return isMeshErrorCode(error.code)
+    ? createMeshError(error.code, error.message)
+    : (error as MeshError);
+}
+
+function malformed(what: string): MeshError {
+  return toMeshError({
+    code: "INVALID_ARGUMENT",
+    message: `Unexpected ${what} from the control plane.`,
+  });
+}
+
+/** Drops `undefined` fields: Convex rejects them in arguments. */
+function defined<T extends Record<string, unknown>>(value: T): T {
+  return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T;
+}
+
+/**
+ * Unwraps the `{ data, error }` envelope every `convex-api` function returns
+ * into a domain `Result`, optionally mapping the payload. A payload that does
+ * not map is reported as a malformed response, never trusted.
+ */
+async function call<T, U = T>(
+  request: Promise<unknown>,
+  map?: (data: T) => U | null,
+  what = "response",
+): MeshResult<U> {
+  const envelope = (await request) as {
+    data: T | null;
+    error: ApiErrorLike | null;
+  } | null;
+  if (envelope === null || typeof envelope !== "object" || !("error" in envelope)) {
+    return { data: null, error: malformed(what) };
+  }
+  if (envelope.error !== null) return { data: null, error: toMeshError(envelope.error) };
+  const mapped = map ? map(envelope.data as T) : (envelope.data as unknown as U);
+  return mapped === null ? { data: null, error: malformed(what) } : { data: mapped, error: null };
+}
+
+const authArgs = (auth: DeviceAuth) => ({
+  workspaceId: auth.workspaceId,
+  tokenHash: auth.tokenHash,
+});
+
+function parseDevice(raw: unknown): Device | null {
+  const parsed = DeviceSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+
+export interface ConvexControlPlaneOptions {
+  /**
+   * The calling device. Needed only for key rotation: `convex-api` seals to
+   * "every OTHER active device", while the use case also seals to the caller.
+   */
+  readonly selfDeviceId?: string | undefined;
+}
+
+/**
+ * Implements the application ports on top of the `convex-api` functions.
+ * Contains no business rules: it translates arguments and envelopes only.
+ */
+export class ConvexControlPlane implements IWorkspaceStore, IPairingPort {
+  constructor(
+    private readonly convex: ConvexLike,
+    private readonly options: ConvexControlPlaneOptions = {},
+  ) {}
+
+  // -- IWorkspaceStore -------------------------------------------------------
+
+  createWorkspace(input: CreateWorkspaceInput): MeshResult<CreateWorkspaceOutput> {
+    return call<{ workspace: WorkspaceRecord; device: unknown }, CreateWorkspaceOutput>(
+      this.convex.mutation(api.workspaces.create, {
+        workspaceHash: input.workspaceHash,
+        name: input.name,
+        device: defined({ ...input.device }),
+        tokenHash: input.tokenHash,
+      }),
+      (data) => {
+        const device = parseDevice(data.device);
+        return device === null ? null : { workspace: data.workspace, device };
+      },
+      "workspace",
+    );
+  }
+
+  getWorkspace(auth: DeviceAuth): MeshResult<WorkspaceRecord> {
+    return call(this.convex.query(api.workspaces.get, authArgs(auth)), undefined, "workspace");
+  }
+
+  listDevices(auth: DeviceAuth): MeshResult<Device[]> {
+    return call<unknown[], Device[]>(
+      this.convex.query(api.devices.list, authArgs(auth)),
+      (rows) => {
+        const devices = rows.map(parseDevice);
+        return devices.every((device) => device !== null) ? (devices as Device[]) : null;
+      },
+      "device list",
+    );
+  }
+
+  revokeDevice(auth: DeviceAuth, deviceId: string): MeshResult<void> {
+    return call<null, void>(
+      this.convex.mutation(api.devices.revoke, { ...authArgs(auth), deviceId }),
+      () => undefined,
+    );
+  }
+
+  async rotateWorkspaceKey(
+    auth: DeviceAuth,
+    sealedKeys: readonly SealedKeyForDevice[],
+  ): MeshResult<{ keyVersion: number }> {
+    const workspace = await this.getWorkspace(auth);
+    if (workspace.error) return { data: null, error: workspace.error };
+    return call(
+      this.convex.mutation(api.devices.updateKeyVersion, {
+        ...authArgs(auth),
+        keyVersion: workspace.data.keyVersion + 1,
+        sealedKeys: sealedKeys
+          .filter((entry) => entry.deviceId !== this.options.selfDeviceId)
+          .map((entry) => ({
+            deviceId: entry.deviceId,
+            encryptedWorkspaceKey: entry.encryptedWorkspaceKey,
+          })),
+      }),
+      undefined,
+      "rotation result",
+    );
+  }
+
+  // -- Key pickup after a rotation (not part of the use-case ports) ----------
+
+  /** The caller's own re-sealed `workspaceKey`, or `null` when none is waiting. */
+  async getPendingWorkspaceKey(
+    auth: DeviceAuth,
+  ): MeshResult<{ keyVersion: number; encryptedWorkspaceKey: string } | null> {
+    const envelope = (await this.convex.query(api.devices.getMyEncryptedKey, authArgs(auth))) as {
+      data: { keyVersion: number; encryptedWorkspaceKey: string } | null;
+      error: ApiErrorLike | null;
+    };
+    return envelope.error === null
+      ? { data: envelope.data, error: null }
+      : { data: null, error: toMeshError(envelope.error) };
+  }
+
+  /** Tells the control plane this device now holds `keyVersion`; clears its pending sealed key. */
+  acknowledgeKeyVersion(auth: DeviceAuth, keyVersion: number): MeshResult<{ keyVersion: number }> {
+    return call(
+      this.convex.mutation(api.devices.updateKeyVersion, { ...authArgs(auth), keyVersion }),
+      undefined,
+      "acknowledgement",
+    );
+  }
+
+  // -- IPairingPort ----------------------------------------------------------
+
+  open(auth: DeviceAuth, input: OpenPairingInput): MeshResult<OpenedPairing> {
+    return call(
+      this.convex.mutation(api.pairingSessions.open, {
+        ...authArgs(auth),
+        codeHash: input.codeHash,
+      }),
+      undefined,
+      "pairing session",
+    );
+  }
+
+  submitRequest(input: SubmitPairingRequestInput): MeshResult<{ sessionId: string }> {
+    return call(
+      this.convex.mutation(api.pairingSessions.submitRequest, {
+        codeHash: input.codeHash,
+        device: defined({ ...input.device }),
+      }),
+      undefined,
+      "pairing request",
+    );
+  }
+
+  getPending(
+    auth: DeviceAuth,
+    sessionId: string,
+  ): MeshResult<{ status: PairingStatus; pendingDevice: PendingDevice | null }> {
+    return call<
+      { status: string; pendingDevice: unknown },
+      { status: PairingStatus; pendingDevice: PendingDevice | null }
+    >(
+      this.convex.query(api.pairingSessions.getPending, { ...authArgs(auth), sessionId }),
+      (data) => {
+        const status = PairingStatusSchema.safeParse(data.status);
+        if (!status.success) return null;
+        if (data.pendingDevice === null) return { status: status.data, pendingDevice: null };
+        const pending = PendingDeviceSchema.safeParse(data.pendingDevice);
+        return pending.success ? { status: status.data, pendingDevice: pending.data } : null;
+      },
+      "pending device",
+    );
+  }
+
+  approve(auth: DeviceAuth, input: ApprovePairingInput): MeshResult<void> {
+    return call<{ deviceId: string }, void>(
+      this.convex.mutation(api.pairingSessions.approve, { ...authArgs(auth), ...input }),
+      () => undefined,
+    );
+  }
+
+  cancel(auth: DeviceAuth, sessionId: string): MeshResult<void> {
+    return call<null, void>(
+      this.convex.mutation(api.pairingSessions.cancel, { ...authArgs(auth), sessionId }),
+      () => undefined,
+    );
+  }
+
+  getSession(sessionId: string, codeHash: string): MeshResult<PairingSessionView> {
+    return call(
+      this.convex.query(api.pairingSessions.getSession, { sessionId, codeHash }),
+      undefined,
+      "pairing session",
+    );
+  }
+
+  ackClaim(sessionId: string, codeHash: string): MeshResult<void> {
+    return call<null, void>(
+      this.convex.mutation(api.pairingSessions.ackClaim, { sessionId, codeHash }),
+      () => undefined,
+    );
+  }
+}
