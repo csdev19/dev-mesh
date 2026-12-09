@@ -87,6 +87,34 @@ export const DEFAULT_TIMEOUTS: ConnectionTimeouts = {
 
 const BACKOFF_BASE_MS = 500;
 const BACKOFF_CAP_MS = 10_000;
+/** An attach must last this long before the backoff counter starts over. */
+export const STABLE_ATTACH_MS = 30_000;
+/** Minimum wait after the host said it is at its client limit (4503). */
+export const BUSY_RETRY_MS = 15_000;
+/** Minimum wait after the host rate limited this address (4429). */
+export const RATE_LIMITED_RETRY_MS = 60_000;
+
+/** Close codes the host itself sends after (or instead of) the handshake. */
+export const HOST_CLOSE_CODES = {
+  protocol: 4400,
+  forbidden: 4403,
+  notFound: 4404,
+  rateLimited: 4429,
+  busy: 4503,
+} as const;
+
+/** Close codes where reconnecting cannot help: the host will refuse again. */
+const TERMINAL_CLOSE_MESSAGES: ReadonlyMap<number, string> = new Map([
+  [HOST_CLOSE_CODES.forbidden, "This host's policy does not allow that session."],
+  [HOST_CLOSE_CODES.protocol, "The host rejected this connection as a protocol error."],
+  [HOST_CLOSE_CODES.notFound, "The session ended or no longer exists."],
+]);
+
+/** Close codes worth retrying, but only after a long wait. */
+const SLOW_RETRY_CLOSES: ReadonlyMap<number, number> = new Map([
+  [HOST_CLOSE_CODES.busy, BUSY_RETRY_MS],
+  [HOST_CLOSE_CODES.rateLimited, RATE_LIMITED_RETRY_MS],
+]);
 
 /** Exponential backoff with +-25% jitter: ~0.5 s, 1 s, 2 s ... capped at ~10 s. */
 export function backoffMs(attempt: number, random: () => number = Math.random): number {
@@ -106,6 +134,8 @@ const HANDSHAKE_MESSAGE: Partial<Record<HandshakeFailure, string>> = {
 };
 
 export function describeClose(code: number, reason: string): string {
+  const terminal = TERMINAL_CLOSE_MESSAGES.get(code);
+  if (terminal !== undefined) return terminal;
   switch (code) {
     case RELAY_CLOSE_CODES.unauthorized:
       return "The host refused this device (unauthorized).";
@@ -113,8 +143,11 @@ export function describeClose(code: number, reason: string): string {
       return "The relay closed an idle connection.";
     case RELAY_CLOSE_CODES.roomFull:
       return "The relay room is busy; another terminal may still be attached.";
-    case RELAY_CLOSE_CODES.quotaExceeded:
-      return "The relay bandwidth limit was reached.";
+    // 4429 is shared: the relay's bandwidth bucket and the host's handshake rate limit.
+    case HOST_CLOSE_CODES.rateLimited:
+      return "A bandwidth or rate limit was reached; waiting before trying again.";
+    case HOST_CLOSE_CODES.busy:
+      return "This host is at its client limit.";
     default:
       return reason === "" ? "The connection dropped." : `The connection dropped (${reason}).`;
   }
@@ -123,7 +156,7 @@ export function describeClose(code: number, reason: string): string {
 type Lost =
   | { readonly kind: "ended" }
   | { readonly kind: "fatal"; readonly message: string }
-  | { readonly kind: "transient"; readonly reason: string }
+  | { readonly kind: "transient"; readonly reason: string; readonly minDelayMs: number }
   | { readonly kind: "detached" };
 
 type ConnectResult =
@@ -133,6 +166,8 @@ type ConnectResult =
       readonly fatal: boolean;
       readonly reason: string;
       readonly wasReady: boolean;
+      /** The host asked for a long pause: wait at least this long, and do not try another route. */
+      readonly minDelayMs: number;
     };
 
 export interface TerminalConnectionDeps {
@@ -218,7 +253,7 @@ export function createTerminalConnection(deps: TerminalConnectionDeps): Terminal
         cancelTimer = sched.after(ms, () => fail(reason));
       };
 
-      function fail(reason: string, fatal = false) {
+      function fail(reason: string, fatal = false, minDelayMs = 0) {
         if (done) return;
         done = true;
         cancelTimer();
@@ -227,9 +262,11 @@ export function createTerminalConnection(deps: TerminalConnectionDeps): Terminal
         abortCurrent = null;
         if (!settled) {
           settled = true;
-          resolve({ ok: false, fatal, reason, wasReady: ready });
+          resolve({ ok: false, fatal, reason, wasReady: ready, minDelayMs });
         } else {
-          resolveLost(fatal ? { kind: "fatal", message: reason } : { kind: "transient", reason });
+          resolveLost(
+            fatal ? { kind: "fatal", message: reason } : { kind: "transient", reason, minDelayMs },
+          );
         }
         transport.close(1000, "closing");
       }
@@ -351,7 +388,11 @@ export function createTerminalConnection(deps: TerminalConnectionDeps): Terminal
           inbound = inbound.then(() => guard(() => onPayload(payload)));
         },
         onClose(info) {
-          fail(describeClose(info.code, info.reason), info.code === RELAY_CLOSE_CODES.unauthorized);
+          fail(
+            describeClose(info.code, info.reason),
+            info.code === RELAY_CLOSE_CODES.unauthorized || TERMINAL_CLOSE_MESSAGES.has(info.code),
+            SLOW_RETRY_CLOSES.get(info.code) ?? 0,
+          );
         },
       });
       arm(
@@ -396,6 +437,7 @@ export function createTerminalConnection(deps: TerminalConnectionDeps): Terminal
       }
       let attached: Extract<ConnectResult, { ok: true }> | null = null;
       let reason = "";
+      let minDelayMs = 0;
       for (const route of order) {
         if (stopped) return;
         set({
@@ -418,13 +460,16 @@ export function createTerminalConnection(deps: TerminalConnectionDeps): Terminal
           directUnreachableUntil = sched.now() + timeouts.directRetryAfterMs;
         }
         reason = result.reason;
+        minDelayMs = result.minDelayMs;
+        // The host answered and asked for a pause: another route would only burn another ticket.
+        if (minDelayMs > 0) break;
       }
 
       if (attached !== null) {
         const reconnect = everAttached;
         everAttached = true;
-        failures = 0;
-        set({ phase: "attached", attempt: 0, message: "Attached.", nextRetryAt: undefined });
+        const attachedAt = sched.now();
+        set({ phase: "attached", attempt: failures, message: "Attached.", nextRetryAt: undefined });
         deps.onAttached?.({ reconnect });
         const lost = await attached.lost;
         if (stopped || lost.kind === "detached") return;
@@ -437,11 +482,15 @@ export function createTerminalConnection(deps: TerminalConnectionDeps): Terminal
           return;
         }
         reason = lost.reason;
+        minDelayMs = lost.minDelayMs;
+        // A link that dropped right after attaching (a host rejecting after the handshake)
+        // must not reset the backoff: only a stable attach does.
+        failures = sched.now() - attachedAt >= STABLE_ATTACH_MS ? 0 : failures + 1;
       } else {
         failures += 1;
       }
 
-      const delay = backoffMs(failures, random);
+      const delay = Math.max(backoffMs(failures, random), minDelayMs);
       set({
         phase: "reconnecting",
         attempt: failures,

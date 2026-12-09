@@ -9,6 +9,7 @@ import {
   backoffMs,
   createTerminalConnection,
   describeClose,
+  STABLE_ATTACH_MS,
   type ConnectionState,
   type TerminalConnection,
 } from "./terminalConnection";
@@ -169,7 +170,8 @@ describe("terminal connection over Route 1 (full handshake with an in-memory hos
     expect(w.connection.state.message).toContain("tmux session is still running");
     expect(w.connection.state.nextRetryAt).toBeGreaterThan(w.clock.scheduler.now());
 
-    await w.clock.advance(backoffMs(0, () => 0.5) + 10);
+    // The link dropped right after attaching, so it counts as a failed cycle (1 s).
+    await w.clock.advance(backoffMs(1, () => 0.5) + 10);
     expect(w.connection.state.phase).toBe("attached");
     expect(w.attached).toEqual([false, true]);
     expect(w.runner.links).toHaveLength(2);
@@ -348,6 +350,87 @@ describe("identity failures are fatal", () => {
     await w.clock.advance(60_000);
     expect(connection.state.phase).toBe("failed");
     expect(rogue.links).toHaveLength(1);
+  });
+});
+
+describe("host rejections after the handshake", () => {
+  async function attachedWorld() {
+    const w = await makeWorld();
+    w.start();
+    await flush();
+    expect(w.connection.state.phase).toBe("attached");
+    return w;
+  }
+
+  it.each([
+    [4403, /policy does not allow/],
+    [4400, /protocol/],
+    [4404, /ended or no longer exists/],
+  ])("treats a %i close as terminal and never reconnects", async (code, message) => {
+    const w = await attachedWorld();
+    w.runner.dropAll(code);
+    await flush();
+    await w.clock.advance(600_000);
+    expect(w.connection.state.phase).toBe("failed");
+    expect(w.connection.state.message).toMatch(message);
+    expect(w.runner.links).toHaveLength(1);
+  });
+
+  it("backs off exponentially when the host keeps closing right after attach", async () => {
+    const w = await attachedWorld();
+    const delays: number[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      w.runner.dropAll();
+      await flush();
+      const retryAt = w.connection.state.nextRetryAt!;
+      delays.push(retryAt - w.clock.scheduler.now());
+      await w.clock.advance(retryAt - w.clock.scheduler.now());
+      expect(w.connection.state.phase).toBe("attached");
+    }
+    expect(delays).toEqual([1_000, 2_000, 4_000, 8_000, 10_000]);
+    // One ticket per cycle, not one per half second.
+    expect(w.runner.links).toHaveLength(6);
+  });
+
+  it("starts the backoff over only after the link stayed attached for the stable period", async () => {
+    const w = await attachedWorld();
+    w.runner.dropAll();
+    await flush();
+    await w.clock.advance(1_000);
+    expect(w.connection.state.phase).toBe("attached");
+    await w.clock.advance(STABLE_ATTACH_MS + 1_000);
+    w.runner.dropAll();
+    await flush();
+    expect(w.connection.state.nextRetryAt! - w.clock.scheduler.now()).toBe(500);
+  });
+
+  it("waits at least 15 s after 4503 (host at its client limit) and tries only one route", async () => {
+    const w = await attachedWorld();
+    w.runner.dropAll(4503);
+    await flush();
+    expect(w.connection.state.phase).toBe("reconnecting");
+    expect(w.connection.state.message).toMatch(/client limit/);
+    expect(w.connection.state.nextRetryAt! - w.clock.scheduler.now()).toBeGreaterThanOrEqual(
+      15_000,
+    );
+    await w.clock.advance(14_000);
+    expect(w.runner.links).toHaveLength(1);
+    await w.clock.advance(2_000);
+    expect(w.connection.state.phase).toBe("attached");
+    expect(w.runner.links).toHaveLength(2);
+  });
+
+  it("waits at least 60 s after 4429 (rate limited)", async () => {
+    const w = await attachedWorld();
+    w.runner.dropAll(4429);
+    await flush();
+    expect(w.connection.state.nextRetryAt! - w.clock.scheduler.now()).toBeGreaterThanOrEqual(
+      60_000,
+    );
+    await w.clock.advance(59_000);
+    expect(w.runner.links).toHaveLength(1);
+    await w.clock.advance(2_000);
+    expect(w.connection.state.phase).toBe("attached");
   });
 });
 

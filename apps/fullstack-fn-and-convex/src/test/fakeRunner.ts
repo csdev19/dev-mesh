@@ -205,11 +205,11 @@ export function createFakeRunner(options: FakeRunnerOptions, now: () => number =
     behavior,
     links,
     /** The host side drops the connection (network loss, tailscale down). */
-    dropAll() {
+    dropAll(code = 1006, reason = "") {
       for (const entry of live) {
         if (entry.closed) continue;
         entry.closed = true;
-        entry.handlers?.onClose({ code: 1006, reason: "", wasReady: true });
+        entry.handlers?.onClose({ code, reason, wasReady: true });
       }
     },
     /** Screen output from tmux. */
